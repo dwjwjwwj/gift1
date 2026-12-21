@@ -14,6 +14,7 @@ STATUS_LABELS = {
     "budget_exceed": "⚠️ 预算超支",
     "taboo": "⛔ 禁忌拦截",
     "invalid_scoring": "⚠️ 评分无效",
+    "info_insufficient": "⚠️ 信息不足",
     "unknown": "❓ 未知",
 }
 RANK_EMOJIS = ["🥇", "🥈", "🥉"]
@@ -142,7 +143,7 @@ def render_gift_card(item, result, rank=None):
 
         columns = st.columns(3)
         columns[0].metric("匹配度", f"{item['total']}%")
-        columns[1].metric("核心分", item["core_score"])
+        columns[1].metric("核心分（兴趣匹配）", item["core_score"])
         columns[2].metric("预估价格", price_display(item["price"]))
 
         st.markdown(f"**推荐理由**：{result['reasons'].get(gift_id, '（模型未提供理由）')}")
@@ -167,6 +168,17 @@ def render_warnings(result):
         if reason:
             st.warning(f"礼物【{name_by_id.get(gift_id, gift_id)}（{gift_id}）】：{reason}")
             warning_count += 1
+
+    for record in result.get("info_insufficient", []):
+        known_text = "、".join(
+            f"{dim} {score}" for dim, score in record["known_scores"].items()
+        ) or "无"
+        st.warning(
+            f"信息不足：礼物【{record['name']}（{record['id']}）】缺少维度"
+            f"【{'、'.join(record['unknown_dimensions'])}】的评分，暂不参与排名。"
+            f"已知维度：{known_text}。请补充画像后重新评估。"
+        )
+        warning_count += 1
 
     for gift, dimension, reason in result["score_warnings"]:
         dimension_text = f"维度【{dimension}】" if dimension != "整件" else "整件"
@@ -219,6 +231,24 @@ def build_detail_rows(result):
             "最终得分": f"{item['total']}%",
             "核心分": str(item["core_score"]),
             "备注": "；".join(remark_parts),
+        })
+
+    for record in result.get("info_insufficient", []):
+        known_text = "、".join(
+            f"{dim} {score}" for dim, score in record["known_scores"].items()
+        ) or "无"
+        rows.append({
+            "排名": "-",
+            "ID": record["id"],
+            "礼物名称": record["name"],
+            "预估价格": price_display(result["prices"].get(record["id"])),
+            "状态": STATUS_LABELS["info_insufficient"],
+            "最终得分": "-",
+            "核心分": "-",
+            "备注": (
+                f"未评分维度：{'、'.join(record['unknown_dimensions'])}"
+                f"；已知维度：{known_text}（请补充画像后重新评估）"
+            ),
         })
 
     for record in result.get("invalid_scoring", []):
@@ -429,10 +459,16 @@ if result is not None and not st.session_state.conditions_modified:
             for rank, item in enumerate(result["top3"]):
                 render_gift_card(item, result, rank)
         elif result.get("no_ranked_gifts"):
-            st.warning(
-                "本次暂无可正式推荐的礼物：所有候选评分不完整或非法。"
-                "程序不补分、不伪造排名；可重新点击评估，或人工核对评分数据。"
-            )
+            if result.get("no_ranked_reason") == "info_insufficient":
+                st.warning(
+                    "本次暂无可正式推荐的礼物：关键信息不足，暂不评分。"
+                    "未知不等于 0 分，请补充画像后重新评估。"
+                )
+            else:
+                st.warning(
+                    "本次暂无可正式推荐的礼物：所有候选评分不完整或非法。"
+                    "程序不补分、不伪造排名；可重新点击评估，或人工核对评分数据。"
+                )
         else:
             st.info("暂无价格明确且通过预算、禁忌筛选的礼物。")
 
@@ -441,6 +477,22 @@ if result is not None and not st.session_state.conditions_modified:
             st.caption("资料库缺少可靠价格，以下仅展示得分与理由，请人工核实。")
             for item in result["price_unknown_recommendations"]:
                 render_gift_card(item, result)
+
+        if result.get("info_insufficient"):
+            st.subheader("⚠️ 信息不足（暂不评分，未参与排名）")
+            st.caption("未知不等于 0：以下仅展示已确认维度的分析，请补充画像后重新评估。")
+            for record in result["info_insufficient"]:
+                with st.container(border=True):
+                    st.subheader(f"{record['name']}（{record['id']}）")
+                    st.markdown(
+                        f"**未评分维度**：{'、'.join(record['unknown_dimensions'])}"
+                    )
+                    if record["known_scores"]:
+                        st.markdown("**已知维度得分**：")
+                        for dim, score in record["known_scores"].items():
+                            st.markdown(f"- {dim}：{score}")
+                    else:
+                        st.markdown("**已知维度得分**：无")
 
     with detail_tab:
         st.dataframe(build_detail_rows(result), width="stretch", hide_index=True)

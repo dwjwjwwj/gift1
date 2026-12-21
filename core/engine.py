@@ -2,6 +2,7 @@
 import re
 from datetime import datetime
 
+from . import rubric
 from .profile import profile_to_report_line, profile_values_text
 
 
@@ -36,12 +37,8 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     if not isinstance(data, dict):
         raise ValueError("评分结果无法解析：顶层应为 JSON 对象。")
 
-    dimensions = data.get("dimensions")
-    if not isinstance(dimensions, list) or not dimensions:
-        raise ValueError("评分结果无法解析：dimensions 应为非空数组。")
-    for dim in dimensions:
-        if not isinstance(dim, dict) or not isinstance(dim.get("name"), str) or not dim["name"].strip():
-            raise ValueError("评分结果无法解析：dimensions 中存在缺少 name 的维度。")
+    # T04：评价维度由程序固定，模型返回的 dimensions 一律忽略
+    dimensions = [dict(d) for d in rubric.DIMENSIONS]
 
     scores_raw = data.get("scores")
     if not isinstance(scores_raw, dict):
@@ -79,21 +76,25 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
             prices[gift_id] = int(price)
 
     # ========================================================================
-    # T03：评分完整性校验（不补分）
-    #   - 必需维度必须齐全，分值必须是 0/40/60/80/100
-    #   - 缺失、null、类型非法、非档位值 → 整件礼物判“评分无效”
-    #   - 评分无效的礼物不参与任何排名，也不进入价格待确认区
+    # T04：固定四维度评分校验（未知先识别，不转 0/60）
+    #   - null / 类型非法 / 非档位值 → 评分无效
+    #   - 维度缺失（未评分）→ 评分无效，不视为未知
+    #   - 非法值优先于未知：同件既有 unknown 又有非法值 → 判评分无效
+    #   - 无非法值但存在 "unknown" → 整件信息不足，保留 known_scores 供展示
     # ========================================================================
     dimension_names = [d["name"] for d in dimensions]
-    scores = {}          # gift_id -> {dim_name: score}，仅保存评分完整合法的礼物
+    scores = {}          # gift_id -> {dim_name: score}，仅保存四维度完整合法的礼物
     score_warnings = []   # [(gift_name, dim_name, reason)]
     invalid_scoring = []  # [{"id", "name", "reasons"}]
     invalid_names = set()  # 评分无效的礼物名
-    allowed_scores = (0, 40, 60, 80, 100)
+    info_insufficient = []  # [{"id", "name", "unknown_dimensions", "known_scores"}]
+    info_names = set()      # 信息不足的礼物名
+    allowed_scores = rubric.SCORE_LEVELS
 
     for gift_id in gift_ids:
         gift_name = gift_names[gift_id]
         gift_scores = {}
+        unknown_dimensions = []
         problems = []  # [(dim_name 或 "整件", 原因)]
 
         raw_gift_scores = scores_raw.get(gift_id)
@@ -105,12 +106,17 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
                     problems.append((dn, "未评分"))
                     continue
                 raw_dim_score = raw_gift_scores[dn]
+                if isinstance(raw_dim_score, str) and raw_dim_score.strip().lower() == rubric.UNKNOWN:
+                    unknown_dimensions.append(dn)
+                    continue
                 if raw_dim_score is None:
                     problems.append((dn, "分值为 null"))
                 elif isinstance(raw_dim_score, bool) or not isinstance(raw_dim_score, (int, float)):
                     problems.append((dn, f"分值类型非法（{type(raw_dim_score).__name__}）"))
                 elif raw_dim_score not in allowed_scores:
-                    problems.append((dn, f"分值 {raw_dim_score} 非法，仅允许 0/40/60/80/100"))
+                    problems.append(
+                        (dn, f"分值 {raw_dim_score} 非法，仅允许 0/40/60/80/100 或 unknown")
+                    )
                 else:
                     gift_scores[dn] = int(raw_dim_score)
 
@@ -126,6 +132,18 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
             })
             for dn, message in problems:
                 score_warnings.append((gift_name, dn, message))
+            continue
+
+        if unknown_dimensions:
+            info_names.add(gift_name)
+            info_insufficient.append({
+                "id": gift_id,
+                "name": gift_name,
+                "unknown_dimensions": unknown_dimensions,
+                "known_scores": {
+                    dn: gift_scores[dn] for dn in dimension_names if dn in gift_scores
+                },
+            })
             continue
 
         scores[gift_id] = gift_scores
@@ -251,6 +269,12 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     ranked_ids = [gid for gid in active_ids if gid in scores and prices[gid] is not None]
     unknown_price_ids = [gid for gid in active_ids if gid in scores and prices[gid] is None]
     no_ranked_gifts = not ranked_ids and not unknown_price_ids
+    if not no_ranked_gifts:
+        no_ranked_reason = None
+    elif info_insufficient:
+        no_ranked_reason = "info_insufficient"
+    else:
+        no_ranked_reason = "invalid_scoring"
 
     def build_metric(gift_id):
         dim_scores = scores[gift_id]
@@ -258,13 +282,13 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         formula_parts = []
         for dim in dimensions:
             w = dim["weight"]
-            s = dim_scores.get(dim["name"], 50)
+            s = dim_scores[dim["name"]]
             total += w * s
             formula_parts.append(f"{dim['name']}({w}%)×{s}")
         total = round(total / 100.0, 2)
         if core_total_weight > 0:
             core_score = sum(
-                float(dim["weight"]) * dim_scores.get(dim["name"], 50)
+                float(dim["weight"]) * dim_scores[dim["name"]]
                 for dim in core_dimensions
             ) / core_total_weight
             core_score = round(core_score, 2)
@@ -282,10 +306,10 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
             "incomplete": False,
         }
 
+    # 同分排序：总分 → 核心分 → 礼物 ID 升序（固定口径，避免 T05 改权重后顺序漂移）
     results = sorted(
         (build_metric(gid) for gid in ranked_ids),
-        key=lambda x: (x["total"], x["core_score"]),
-        reverse=True,
+        key=lambda x: (-x["total"], -x["core_score"], x["id"]),
     )
     price_unknown_recommendations = sorted(
         (build_metric(gid) for gid in unknown_price_ids),
@@ -305,6 +329,25 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         all_for_table.append({**r, "rankable": True})
     for r in price_unknown_recommendations:
         all_for_table.append({**r, "rankable": False})
+    for record in info_insufficient:
+        known_text = "、".join(
+            f"{dim} {score}" for dim, score in record["known_scores"].items()
+        ) or "无"
+        all_for_table.append({
+            "id": record["id"],
+            "gift": record["name"],
+            "total": "-",
+            "core_score": 0,
+            "formula": "-",
+            "price": prices.get(record["id"]),
+            "status": "info_insufficient",
+            "incomplete": False,
+            "info_reason": (
+                f"未评分维度：{'、'.join(record['unknown_dimensions'])}"
+                f"；已知维度：{known_text}"
+            ),
+            "rankable": False,
+        })
     for record in invalid_scoring:
         all_for_table.append({
             "id": record["id"],
@@ -338,6 +381,7 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         "budget_exceed": "⚠️ 预算超支",
         "taboo": "⛔ 避雷",
         "invalid_scoring": "⚠️ 评分无效",
+        "info_insufficient": "⚠️ 信息不足",
         "unknown": "❓",
     }
 
@@ -354,12 +398,18 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     lines.append(f"> 价格来源：礼物资料库 data/gifts.json（AI 不参与估价）")
     lines.append(
         f"> 通过筛选礼物数：{len(ranked_ids)} / {len(gift_ids)}"
-        f"（价格待确认 {len(unknown_price_ids)} 件，评分无效 {len(invalid_scoring)} 件）"
+        f"（价格待确认 {len(unknown_price_ids)} 件，"
+        f"信息不足 {len(info_insufficient)} 件，评分无效 {len(invalid_scoring)} 件）"
     )
 
     # 汇总提示
     if price_warnings:
         lines.append(f"> ⚠️ 价格待确认礼物：{', '.join(price_warnings)}（不参与正式排名）")
+    if info_insufficient:
+        lines.append(
+            f"> ⚠️ 信息不足礼物：{', '.join(sorted(info_names))}"
+            f"（暂不评分，请补充画像后重新评估）"
+        )
     if invalid_scoring:
         lines.append(
             f"> ⚠️ 评分无效礼物：{', '.join(sorted(invalid_names))}"
@@ -372,13 +422,14 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     # === 计算与校验说明 ===
     lines.append("### 📝 计算与校验说明")
     lines.append("")
+    lines.append("- **固定维度与权重**：兴趣匹配 40 / 当前需求匹配 30 / 日常实用性 20 / 送礼场合匹配 10（权重由程序固定，T05 才按送礼目标调整）。")
     lines.append("- **总分公式**：总分 = Σ(维度权重 × 维度得分) / 100")
-    lines.append("- **核心分公式**：核心分 = Σ(核心爱好权重 × 得分) / Σ(核心爱好权重)（用于同分排序；核心爱好总权重为 0 时取总分）。")
-    lines.append("- **排序规则**：按（总分、核心分）降序排列；仅价格明确的礼物进入正式排名。")
+    lines.append("- **核心分公式**：核心分 = 兴趣匹配得分（核心爱好加权）；排序依次按总分、核心分降序，再按礼物 ID 升序。")
+    lines.append("- **排序规则**：仅评分完整合法且价格明确的礼物进入正式排名；信息不足、评分无效、价格待确认均不排名。")
     lines.append("- **价格来源**：全部取自 data/gifts.json，AI 只打分、不估价。")
-    lines.append("- **打分校验**：非 0/40/60/80/100 的分数会按分界线强制纠正并记录。")
+    lines.append("- **评分校验**：每维度只能是 0/40/60/80/100 或 unknown；null、维度缺失、非法值一律不补分。")
+    lines.append("- **未知规则**：unknown 表示信息不足，不等于 0 或 60 分；任一维度未知时整件暂不评分，仅展示已知维度分析。")
     lines.append("- **理由安检**：高分维度的理由若无法溯源到收礼人画像，该维度降 20 分。")
-    lines.append("- **评分完整性**：必须覆盖全部维度且为 0/40/60/80/100；缺失或非法不补分，直接排除出正式排名。")
     lines.append("")
     lines.append("---")
     lines.append("")
@@ -388,9 +439,14 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     lines.append("")
     if not top3:
         if no_ranked_gifts:
-            lines.append("**本次暂无可正式推荐的礼物：所有候选评分不完整或非法。**")
-            lines.append("")
-            lines.append("> 不补分、不伪造排名；可重新点击评估，或人工核对评分数据后重试。")
+            if no_ranked_reason == "info_insufficient":
+                lines.append("**本次暂无可正式推荐的礼物：关键信息不足，暂不评分。**")
+                lines.append("")
+                lines.append("> 未知不等于 0 分；请补充画像后重新评估。")
+            else:
+                lines.append("**本次暂无可正式推荐的礼物：所有候选评分不完整或非法。**")
+                lines.append("")
+                lines.append("> 不补分、不伪造排名；可重新点击评估，或人工核对评分数据后重试。")
         else:
             lines.append("暂无价格明确且通过预算、禁忌筛选的礼物。")
         lines.append("")
@@ -404,13 +460,12 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         reason = reasons.get(gift_id, "（模型未提供理由）")
         formula = item["formula"]
         price_display = "待确认" if price is None else f"{price} 元"
-        tag = "  ⚠️ 评价不完整" if item["incomplete"] else ""
-        lines.append(f"### {emoji} {gift}（{gift_id}）{tag}")
+        lines.append(f"### {emoji} {gift}（{gift_id}）")
         lines.append("")
         lines.append(f"- **排名**：第 {i + 1} 名")
         lines.append(f"- **礼物 ID**：{gift_id}")
         lines.append(f"- **匹配度**：**{score}%**")
-        lines.append(f"- **核心分**：**{item['core_score']}**")
+        lines.append(f"- **核心分（兴趣匹配）**：**{item['core_score']}**")
         lines.append(f"- **预估价格**：{price_display}")
         lines.append(f"- **计算推导**：`{formula}`")
         lines.append(f"- **推荐理由**：{reason}")
@@ -426,13 +481,32 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
             gift_id = item["id"]
             gift = item["gift"]
             reason = reasons.get(gift_id, "（模型未提供理由）")
-            tag = "  ⚠️ 评价不完整" if item["incomplete"] else ""
-            lines.append(f"#### {gift}（{gift_id}）{tag}")
+            lines.append(f"#### {gift}（{gift_id}）")
             lines.append("")
             lines.append(f"- **礼物 ID**：{gift_id}")
             lines.append(f"- **匹配度**：**{item['total']}%**")
-            lines.append(f"- **核心分**：**{item['core_score']}**")
+            lines.append(f"- **核心分（兴趣匹配）**：**{item['core_score']}**")
             lines.append(f"- **推荐理由**：{reason}")
+            lines.append("")
+
+    # === 信息不足：暂不评分，展示已知维度 ===
+    if info_insufficient:
+        lines.append("### ⚠️ 信息不足（暂不评分，未参与排名）")
+        lines.append("")
+        lines.append("> 未知不等于 0 分。以下仅展示已确认维度的分析，请补充画像后重新评估。")
+        lines.append("")
+        for record in info_insufficient:
+            lines.append(f"#### {record['name']}（{record['id']}）")
+            lines.append("")
+            lines.append(f"- **未评分维度**：{'、'.join(record['unknown_dimensions'])}")
+            lines.append("- **已知维度得分**：")
+            if record["known_scores"]:
+                for dim, score in record["known_scores"].items():
+                    lines.append(f"  - {dim}：{score}")
+            else:
+                lines.append("  - 无")
+            lines.append("")
+            lines.append("> 请补充收礼人画像后重新评估。")
             lines.append("")
 
     # === 评分无效：不补分、不排名 ===
@@ -463,10 +537,10 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         rank_txt = rank if r.get("rankable") else "-"
         price_display = "待确认" if r["price"] is None else f"{r['price']} 元"
         remark_parts = []
-        if r.get("incomplete"):
-            remark_parts.append("评价不完整")
         if r["status"] == "price_unknown":
             remark_parts.append("价格待确认，不参与排名")
+        if r.get("info_reason"):
+            remark_parts.append(r["info_reason"])
         if r.get("invalid_reason"):
             remark_parts.append(r["invalid_reason"])
         if r.get("intercept_reason"):
@@ -482,7 +556,7 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     # === 维度权重表 ===
     lines.append("## ⚖️ 维度权重分布")
     lines.append("")
-    lines.append("| 需求维度 | 权重 | 归类 |")
+    lines.append("| 评价维度 | 权重 | 归类 |")
     lines.append("|----------|------|------|")
     for d in dimensions:
         lines.append(f"| {d['name']} | {d['weight']}% | {d.get('category', '-')} |")
@@ -519,6 +593,16 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         (
             "漏评分与类型异常（score_warnings）",
             [f"礼物【{g}】维度【{dn}】：{reason}" for g, dn, reason in score_warnings],
+        ),
+        (
+            "信息不足（info_insufficient）",
+            [
+                f"礼物【{r['name']}（{r['id']}）】：未评分维度 "
+                + "、".join(r["unknown_dimensions"])
+                + "；已知维度："
+                + ("、".join(f"{k} {v}" for k, v in r["known_scores"].items()) or "无")
+                for r in info_insufficient
+            ],
         ),
         (
             "评分校验失败（score_warnings）",
@@ -586,6 +670,9 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         "score_warnings": score_warnings,
         "invalid_scoring": invalid_scoring,
         "incomplete_gifts": invalid_names,
+        "info_insufficient": info_insufficient,
+        "info_names": info_names,
+        "no_ranked_reason": no_ranked_reason,
         "no_ranked_gifts": no_ranked_gifts,
         # 理由（按礼物 ID）
         "reasons": reasons,
