@@ -2,17 +2,29 @@
 import re
 from datetime import datetime
 
+from .profile import profile_to_report_line, profile_values_text
+
 
 def process_ranking(extracted_data, raw_llm_data) -> dict:
     """根据抽取字段和模型原始 JSON 完成全部本地计算，返回最终结果。"""
     raw_gifts = extracted_data["raw_gifts"]
-    raw_profile = extracted_data["raw_profile"]
     raw_budget = extracted_data["raw_budget"]
     raw_taboo = extracted_data["raw_taboo"]
     gift_list = extracted_data["gift_list"]
     budget_min = extracted_data["budget_min"]
     budget_max = extracted_data["budget_max"]
     taboo_list = extracted_data["taboo_list"]
+
+    # 主路径一律读取结构化画像；仅在没有结构化画像时回退旧的整段字符串
+    structured_profile = extracted_data.get("profile")
+    gift_context = extracted_data.get("gift_context") or {}
+    if structured_profile is None:
+        raw_profile = str(extracted_data.get("raw_profile") or "").strip() or "无特殊描述"
+        profile_text_source = raw_profile
+        profile_report_text = raw_profile
+    else:
+        profile_text_source = profile_values_text(structured_profile)
+        profile_report_text = profile_to_report_line(structured_profile, gift_context)
 
     data = raw_llm_data
     dimensions = data["dimensions"]
@@ -140,14 +152,14 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
                 reason_warnings.append((g, "理由未采用溯源格式"))
 
     # ========================================================================
-    # 理由反向安检：高分维度的理由必须能溯源到 raw_profile
-    #   - 提取画像中的英文/数字词及单个汉字，进行不区分大小写的宽松匹配
+    # 理由反向安检：高分维度的理由必须能溯源到已确认画像
+    #   - 从结构化画像的字段值（不含字段标签）提取英文/数字词及单个汉字
     #   - 高分但毫无画像依据时，该维度强制降 20 分，最低为 0
     # ========================================================================
     reason_penalty_warnings = []  # [(gift, dim_name, original, penalized)]
     profile_tokens = {
         token.lower()
-        for token in re.findall(r"[A-Za-z0-9]+|[\u4e00-\u9fff]", raw_profile)
+        for token in re.findall(r"[A-Za-z0-9]+|[\u4e00-\u9fff]", profile_text_source)
     }
 
     for g in gift_list:
@@ -301,7 +313,7 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     lines.append("# 🎁 礼物推荐报告")
     lines.append("")
     lines.append(f"> 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    lines.append(f"> 收礼人画像：{raw_profile}")
+    lines.append(f"> 收礼人画像：{profile_report_text}")
     budget_str = f"{budget_min or 0} - {budget_max}" if (budget_min is not None or budget_max is not None) else "无限制"
     lines.append(f"> 预算范围：{budget_str} 元")
     if taboo_list:
@@ -473,7 +485,9 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     result_dict = {
         # 提取出的字段
         "raw_gifts": raw_gifts,
-        "raw_profile": raw_profile,
+        "raw_profile": profile_report_text,
+        "profile": structured_profile,
+        "gift_context": gift_context,
         "raw_budget": raw_budget,
         "raw_taboo": raw_taboo,
         "gift_list": gift_list,

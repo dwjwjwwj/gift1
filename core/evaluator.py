@@ -1,5 +1,6 @@
 """第二次 LLM 调用：维度拆解、价格估算和满足度打分。"""
 from .extractor import call_llm, create_llm_client
+from .profile import profile_to_prompt_block
 
 
 # ============================================================================
@@ -26,6 +27,13 @@ task = (
     "因为 TA [画像中的某个具体特征]，这款 [礼物名] 能 [带来什么具体价值/体验/帮助]。"
     "示例：\"因为 TA 喜欢玩原神，这款机械键盘能让 TA 在游戏中获得更爽快的敲击手感。\""
     "绝对禁止写空泛的\"这款礼物很不错\"之类无溯源的理由。\n"
+    "\n"
+    "【画像使用规则】用户提供的结构化画像是已确认信息，只能作为推荐依据：\n"
+    "- 空数组表示“未记录”，不代表“没有相关偏好”，不得据此补写兴趣；\n"
+    "- 不得根据专业、性别、年龄、职业推断爱好；\n"
+    "- owned_items 中的物品对方已经拥有，除非有明确更换需求，不要重复推荐同类礼物；\n"
+    "- dislikes 只降低推荐倾向，不等于禁忌；\n"
+    "- unknown 中的信息尚未确认，不得当作事实使用。\n"
     "\n"
     "【输出格式 —— 必须严格遵守，否则程序会报错】\n"
     "你必须且只能输出纯 JSON 字符串。不要输出任何表格、不要输出任何 Markdown 代码块"
@@ -69,10 +77,13 @@ def evaluate_gifts(extracted_data: dict) -> dict:
     llm_client, llm_model = create_llm_client()
 
     gift_list = extracted_data["gift_list"]
-    raw_profile = extracted_data["raw_profile"]
+    profile = extracted_data["profile"]
+    gift_context = extracted_data.get("gift_context") or {}
     budget_min = extracted_data["budget_min"]
     budget_max = extracted_data["budget_max"]
     taboo_list = extracted_data["taboo_list"]
+
+    profile_block = profile_to_prompt_block(profile, gift_context)
 
     gift_text_lines = ["【礼物清单】"] + [f"{i+1}. {g}" for i, g in enumerate(gift_list)]
     extra_blocks = ""
@@ -83,7 +94,7 @@ def evaluate_gifts(extracted_data: dict) -> dict:
 
     input_text = (
         "\n".join(gift_text_lines)
-        + "\n\n【收礼人画像】\n" + raw_profile
+        + "\n\n【收礼人画像（用户已确认）】\n" + profile_block
         + extra_blocks
     )
 

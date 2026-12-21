@@ -1,9 +1,8 @@
 """礼物挑选助手 Streamlit 网页版。"""
-import re
-
 import streamlit as st
 
 from core import engine, evaluator, extractor
+from core import profile as profile_core
 
 
 st.set_page_config(page_title="礼物挑选助手", page_icon="🎁")
@@ -17,12 +16,22 @@ STATUS_LABELS = {
     "unknown": "❓ 未知",
 }
 RANK_EMOJIS = ["🥇", "🥈", "🥉"]
+PROFILE_HELP = {
+    "core_interests": "主要兴趣，用于兴趣匹配；一行一条，留空表示未记录。",
+    "other_interests": "次要兴趣，用于补充匹配。",
+    "daily_habits": "日常习惯，用于判断使用场景。",
+    "current_needs": "当前明确需求，用于判断是否解决实际问题。",
+    "owned_items": "已有且满意的物品，避免重复推荐。",
+    "dislikes": "一般不喜欢，降低推荐倾向，不等于禁忌。",
+    "unknown": "待确认信息，不让 AI 自行猜测。",
+}
 
 
 st.session_state.setdefault("parse_succeeded", False)
 st.session_state.setdefault("extracted_data", None)
 st.session_state.setdefault("ranking_result", None)
 st.session_state.setdefault("conditions_modified", False)
+st.session_state.setdefault("parse_notes", [])
 
 
 def invalidate_recommendations():
@@ -31,50 +40,70 @@ def invalidate_recommendations():
     st.session_state.conditions_modified = True
 
 
-def build_extracted_data(raw_gifts, raw_profile, raw_budget, raw_taboo):
-    """将人工校对字段转换为 core 的既有输入结构，规则与 extractor 保持一致。"""
-    raw_gifts = raw_gifts.strip()
-    raw_profile = raw_profile.strip()
-    raw_budget = raw_budget.strip()
-    raw_taboo = raw_taboo.strip()
-
-    if not raw_gifts or raw_gifts in ("无", "none", "None", ""):
-        raise ValueError("未能提取到礼物清单，请在需求中明确列出备选礼物。")
-    if not raw_profile or raw_profile in ("无", "none", "None", ""):
-        raw_profile = "无特殊描述"
+def build_extracted_data(raw_gifts, profile_data, gift_context):
+    """把人工校对后的结构化字段转换为 core 输入结构。"""
+    raw_gifts = (raw_gifts or "").strip()
+    if not raw_gifts or raw_gifts.lower() in ("无", "none"):
+        raise ValueError("礼物清单不能为空，请至少填写 2 个备选礼物。")
 
     gift_list = [g.strip() for g in raw_gifts.replace("，", ",").split(",") if g.strip()]
     if len(gift_list) < 2:
         raise ValueError("至少需要 2 个礼物，请列出更多备选。")
 
-    budget_min, budget_max = None, None
-    if raw_budget and raw_budget not in ("无", "不限", "无限", "none", "None", ""):
-        m = re.search(r"(\d+)\s*[-~到至—]\s*(\d+)", raw_budget)
-        if m:
-            try:
-                a, b = int(m.group(1)), int(m.group(2))
-                budget_min, budget_max = (a, b) if a <= b else (b, a)
-            except ValueError:
-                pass
-        else:
-            single = re.search(r"\d+", raw_budget)
-            if single:
-                try:
-                    budget_max = int(single.group())
-                    budget_min = 0
-                except ValueError:
-                    pass
+    profile = {}
+    for field, label in profile_core.PROFILE_FIELDS.items():
+        values = profile_data.get(field) or []
+        if not isinstance(values, (list, tuple)):
+            raise ValueError(f"画像字段【{label}】应为列表，当前为 {type(values).__name__}。")
+        cleaned = []
+        for item in values:
+            text = str(item).strip()
+            if text:
+                cleaned.append(text)
+        profile[field] = cleaned
 
+    budget_raw = gift_context.get("budget_max")
+    if budget_raw in (None, ""):
+        budget_max = None
+    else:
+        try:
+            budget_max = int(budget_raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"预算上限格式非法：{budget_raw!r}，请填写整数。") from exc
+        if budget_max < 0:
+            raise ValueError(f"预算上限不能为负数：{budget_max}。")
+        if budget_max == 0:
+            budget_max = None
+
+    budget_min = 0 if budget_max is not None else None
+
+    taboos_raw = gift_context.get("taboos") or []
+    if isinstance(taboos_raw, str):
+        taboos_raw = profile_core.split_list_text(taboos_raw)
     taboo_list = []
-    if raw_taboo and raw_taboo not in ("无", "没有", "none", "None", ""):
-        taboo_list = [t.strip() for t in raw_taboo.replace("，", ",").split(",") if t.strip()]
+    for item in taboos_raw:
+        text = str(item).strip()
+        if text:
+            taboo_list.append(text)
+
+    context = {
+        "relationship": str(gift_context.get("relationship") or "").strip(),
+        "occasion": str(gift_context.get("occasion") or "").strip(),
+        "budget_max": budget_max,
+        "priority": str(gift_context.get("priority") or "").strip(),
+        "taboos": taboo_list,
+    }
 
     return {
         "raw_gifts": raw_gifts,
-        "raw_profile": raw_profile,
-        "raw_budget": raw_budget,
-        "raw_taboo": raw_taboo,
         "gift_list": gift_list,
+        "profile": profile,
+        "gift_context": context,
+        "profile_notes": [],
+        # 兼容键：仅用于兜底展示，评价端与引擎端读取结构化 profile
+        "raw_profile": profile_core.profile_to_report_line(profile, context),
+        "raw_budget": str(budget_max) if budget_max is not None else "无",
+        "raw_taboo": "，".join(taboo_list) if taboo_list else "无",
         "budget_min": budget_min,
         "budget_max": budget_max,
         "taboo_list": taboo_list,
@@ -202,18 +231,65 @@ if st.button("解析需求", type="primary"):
         else:
             st.session_state.extracted_data = extracted
             st.session_state.parse_succeeded = True
+            st.session_state.parse_notes = extracted.get("profile_notes", [])
             st.session_state.gifts_input = extracted["raw_gifts"]
-            st.session_state.profile_input = extracted["raw_profile"]
-            st.session_state.budget_input = extracted["raw_budget"]
-            st.session_state.taboo_input = extracted["raw_taboo"]
+
+            profile_data = extracted["profile"]
+            for field in profile_core.PROFILE_FIELDS:
+                st.session_state[f"pi_{field}"] = "\n".join(profile_data.get(field) or [])
+
+            context = extracted["gift_context"]
+            st.session_state.gc_relationship = context["relationship"]
+            st.session_state.gc_occasion = context["occasion"]
+            st.session_state.gc_budget_max = int(context["budget_max"] or 0)
+            st.session_state.gc_priority = context["priority"]
+            st.session_state.gc_taboos = "，".join(context["taboos"])
             st.success("解析成功，请人工校对以下字段。")
 
 if st.session_state.parse_succeeded:
     st.header("2. 人工校对")
-    st.text_input("礼物清单", key="gifts_input", on_change=invalidate_recommendations)
-    st.text_area("收礼人画像", key="profile_input", height=100, on_change=invalidate_recommendations)
-    st.text_input("预算", key="budget_input", on_change=invalidate_recommendations)
-    st.text_input("禁忌", key="taboo_input", on_change=invalidate_recommendations)
+    st.caption("空数组表示“目前未记录”，不代表已确认没有；任一项修改后都需要重新评估。")
+
+    if st.session_state.parse_notes:
+        with st.expander("模型返回的字段异常说明", expanded=True):
+            for note in st.session_state.parse_notes:
+                st.warning(note)
+
+    st.text_input(
+        "礼物清单",
+        key="gifts_input",
+        on_change=invalidate_recommendations,
+        help="中英文逗号分隔，至少 2 个。",
+    )
+
+    st.subheader("人物画像")
+    for field, label in profile_core.PROFILE_FIELDS.items():
+        st.text_area(
+            label,
+            key=f"pi_{field}",
+            height=80,
+            on_change=invalidate_recommendations,
+            help=PROFILE_HELP[field],
+        )
+
+    st.subheader("送礼条件")
+    st.text_input("关系", key="gc_relationship", on_change=invalidate_recommendations)
+    st.text_input("场合", key="gc_occasion", on_change=invalidate_recommendations)
+    st.number_input(
+        "预算上限（元）",
+        key="gc_budget_max",
+        min_value=0,
+        step=10,
+        on_change=invalidate_recommendations,
+        help="0 表示未设置预算上限；设置后按该上限拦截超预算礼物。",
+    )
+    st.text_input("送礼目标", key="gc_priority", on_change=invalidate_recommendations)
+    st.text_input(
+        "明确禁忌",
+        key="gc_taboos",
+        on_change=invalidate_recommendations,
+        help="逗号分隔；留空表示尚未确认禁忌，不代表没有禁忌。",
+    )
 
     if st.session_state.conditions_modified:
         st.warning("条件已修改，请重新点击开始评估")
@@ -222,11 +298,21 @@ if st.session_state.parse_succeeded:
         st.session_state.ranking_result = None
         st.session_state.conditions_modified = False
         try:
+            profile_payload = {
+                field: profile_core.split_lines_to_list(st.session_state[f"pi_{field}"])
+                for field in profile_core.PROFILE_FIELDS
+            }
+            context_payload = {
+                "relationship": st.session_state.gc_relationship,
+                "occasion": st.session_state.gc_occasion,
+                "budget_max": st.session_state.gc_budget_max,
+                "priority": st.session_state.gc_priority,
+                "taboos": profile_core.split_list_text(st.session_state.gc_taboos),
+            }
             current_data = build_extracted_data(
                 st.session_state.gifts_input,
-                st.session_state.profile_input,
-                st.session_state.budget_input,
-                st.session_state.taboo_input,
+                profile_payload,
+                context_payload,
             )
             with st.spinner("正在评估、校验并排序……"):
                 raw_llm_data = evaluator.evaluate_gifts(current_data)
