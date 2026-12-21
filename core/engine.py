@@ -1,9 +1,8 @@
 """纯 Python 礼物评估、拦截、排序与 Markdown 报告生成。"""
-import re
 from datetime import datetime
 
-from . import rubric
-from .profile import profile_to_report_line, profile_values_text
+from . import evidence, rubric
+from .profile import profile_to_report_line
 
 
 def process_ranking(extracted_data, raw_llm_data) -> dict:
@@ -27,10 +26,8 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     gift_context = extracted_data.get("gift_context") or {}
     if structured_profile is None:
         raw_profile = str(extracted_data.get("raw_profile") or "").strip() or "无特殊描述"
-        profile_text_source = raw_profile
         profile_report_text = raw_profile
     else:
-        profile_text_source = profile_values_text(structured_profile)
         profile_report_text = profile_to_report_line(structured_profile, gift_context)
 
     data = raw_llm_data
@@ -179,32 +176,34 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
                 reason_warnings.append((gift_name, "理由未采用溯源格式"))
 
     # ========================================================================
-    # 理由反向安检：高分维度的理由必须能溯源到已确认画像
-    #   - 从结构化画像的字段值（不含字段标签）提取英文/数字词及单个汉字
-    #   - 高分但毫无画像依据时，该维度强制降 20 分，最低为 0
+    # T06：逐维度证据校验（编号 + 原文，不做共同汉字匹配）
+    #   - 仅对评分完整合法的礼物校验；unknown 维度已进入信息不足，不在此校验
+    #   - 任一维度失败 → 整件“证据待核对”，不参与排名；保留逐维度通过/失败
     # ========================================================================
-    reason_penalty_warnings = []  # [(gift_name, dim_name, original, penalized)]
-    profile_tokens = {
-        token.lower()
-        for token in re.findall(r"[A-Za-z0-9]+|[\u4e00-\u9fff]", profile_text_source)
-    }
+    profile_facts = evidence.build_profile_facts(structured_profile or {}, gift_context)
+    gift_facts_map = evidence.build_gift_facts_map(gift_items)
+    raw_evidence = data.get("evidence")
+    evidence_map = raw_evidence if isinstance(raw_evidence, dict) else {}
 
+    evidence_status = {}
+    evidence_unverified = []
     for gift_id in gift_ids:
         if gift_id not in scores:
-            continue  # 评分无效的礼物不参与理由安检
-        gift_name = gift_names[gift_id]
-        reason_text = reasons.get(gift_id, "").lower()
-        has_profile_reference = any(token in reason_text for token in profile_tokens)
-        if has_profile_reference:
             continue
-
-        for dn in dimension_names:
-            original_score = scores[gift_id][dn]
-            if original_score < 80:
-                continue
-            penalized_score = max(0, original_score - 20)
-            scores[gift_id][dn] = penalized_score
-            reason_penalty_warnings.append((gift_name, dn, original_score, penalized_score))
+        record = evidence.validate_evidence(
+            scores[gift_id],
+            evidence_map.get(gift_id),
+            profile_facts,
+            gift_facts_map[gift_id],
+        )
+        evidence_status[gift_id] = record
+        if not record["ok"]:
+            evidence_unverified.append({
+                "id": gift_id,
+                "name": gift_names[gift_id],
+                "dimensions": record["dimensions"],
+            })
+    evidence_failed_ids = {record["id"] for record in evidence_unverified}
 
     # ========================================================================
     # A. 一票否决（禁忌，按名称包含判断，T07 范围不变）
@@ -265,13 +264,21 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     if not active_ids:
         raise ValueError("所有礼物都被预算或禁忌拦截，无法生成推荐。请调整预算或清单。")
 
-    ranked_ids = [gid for gid in active_ids if gid in scores and prices[gid] is not None]
-    unknown_price_ids = [gid for gid in active_ids if gid in scores and prices[gid] is None]
+    ranked_ids = [
+        gid for gid in active_ids
+        if gid in scores and gid not in evidence_failed_ids and prices[gid] is not None
+    ]
+    unknown_price_ids = [
+        gid for gid in active_ids
+        if gid in scores and gid not in evidence_failed_ids and prices[gid] is None
+    ]
     no_ranked_gifts = not ranked_ids and not unknown_price_ids
     if not no_ranked_gifts:
         no_ranked_reason = None
     elif info_insufficient:
         no_ranked_reason = "info_insufficient"
+    elif evidence_unverified:
+        no_ranked_reason = "evidence_unverified"
     else:
         no_ranked_reason = "invalid_scoring"
 
@@ -347,6 +354,24 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
             ),
             "rankable": False,
         })
+    for record in evidence_unverified:
+        failed = "、".join(
+            f"{dn}（{detail['status']}）"
+            for dn, detail in record["dimensions"].items()
+            if detail["status"] != "通过"
+        )
+        all_for_table.append({
+            "id": record["id"],
+            "gift": record["name"],
+            "total": "-",
+            "core_score": 0,
+            "formula": "-",
+            "price": prices.get(record["id"]),
+            "status": "evidence_unverified",
+            "incomplete": False,
+            "evidence_reason": f"证据待核对：{failed}",
+            "rankable": False,
+        })
     for record in invalid_scoring:
         all_for_table.append({
             "id": record["id"],
@@ -381,6 +406,7 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         "taboo": "⛔ 避雷",
         "invalid_scoring": "⚠️ 评分无效",
         "info_insufficient": "⚠️ 信息不足",
+        "evidence_unverified": "⚠️ 证据待核对",
         "unknown": "❓",
     }
 
@@ -405,7 +431,8 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     lines.append(
         f"> 通过筛选礼物数：{len(ranked_ids)} / {len(gift_ids)}"
         f"（价格待确认 {len(unknown_price_ids)} 件，"
-        f"信息不足 {len(info_insufficient)} 件，评分无效 {len(invalid_scoring)} 件）"
+        f"信息不足 {len(info_insufficient)} 件，证据待核对 {len(evidence_unverified)} 件，"
+        f"评分无效 {len(invalid_scoring)} 件）"
     )
 
     # 汇总提示
@@ -415,6 +442,11 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         lines.append(
             f"> ⚠️ 信息不足礼物：{', '.join(sorted(info_names))}"
             f"（暂不评分，请补充画像后重新评估）"
+        )
+    if evidence_unverified:
+        lines.append(
+            f"> ⚠️ 证据待核对礼物：{', '.join(sorted(r['name'] for r in evidence_unverified))}"
+            f"（未参与排名，请人工核对或补评）"
         )
     if invalid_scoring:
         lines.append(
@@ -435,7 +467,8 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     lines.append("- **价格来源**：全部取自 data/gifts.json，AI 只打分、不估价。")
     lines.append("- **评分校验**：每维度只能是 0/40/60/80/100 或 unknown；null、维度缺失、非法值一律不补分。")
     lines.append("- **未知规则**：unknown 表示信息不足，不等于 0 或 60 分；任一维度未知时整件暂不评分，仅展示已知维度分析。")
-    lines.append("- **理由安检**：高分维度的理由若无法溯源到收礼人画像，该维度降 20 分。")
+    lines.append("- **证据校验**：每个维度必须引用画像编号与商品编号并附原文；任一维度失败则整件待核对、不排名。")
+    lines.append("- **证据局限**：编号与原文匹配只证明引用存在，不证明推荐逻辑正确；请人工核对理由是否合理。")
     lines.append("")
     lines.append("---")
     lines.append("")
@@ -475,6 +508,14 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         lines.append(f"- **预估价格**：{price_display}")
         lines.append(f"- **计算推导**：`{formula}`")
         lines.append(f"- **推荐理由**：{reason}")
+        evidence_record = evidence_status.get(gift_id)
+        if evidence_record:
+            lines.append("- **维度依据**：")
+            for dn, detail in evidence_record["dimensions"].items():
+                lines.append(
+                    f"  - {dn}（{detail['score']}）：画像 `{detail['profile_evidence'] or '无'}`"
+                    f" ｜ 商品 `{detail['gift_evidence'] or '无'}`"
+                )
         lines.append("")
 
     # === 价格待确认：展示但不参与排名 ===
@@ -515,6 +556,23 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
             lines.append("> 请补充收礼人画像后重新评估。")
             lines.append("")
 
+    # === 证据待核对：不排名，逐维度展示 ===
+    if evidence_unverified:
+        lines.append("### ⚠️ 证据待核对（未参与排名）")
+        lines.append("")
+        lines.append("> 编号与原文匹配只能证明引用存在，不能证明推荐逻辑正确；请人工核对理由是否合理，必要时补评。")
+        lines.append("")
+        for record in evidence_unverified:
+            lines.append(f"#### {record['name']}（{record['id']}）")
+            lines.append("")
+            for dn, detail in record["dimensions"].items():
+                lines.append(
+                    f"- **{dn}**（{detail['score']}）：{detail['status']}"
+                    f" ｜ 画像 `{detail['profile_evidence'] or '无'}`"
+                    f" ｜ 商品 `{detail['gift_evidence'] or '无'}`"
+                )
+            lines.append("")
+
     # === 评分无效：不补分、不排名 ===
     if invalid_scoring:
         lines.append("### ⚠️ 评分无效（未参与排名）")
@@ -547,6 +605,8 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
             remark_parts.append("价格待确认，不参与排名")
         if r.get("info_reason"):
             remark_parts.append(r["info_reason"])
+        if r.get("evidence_reason"):
+            remark_parts.append(r["evidence_reason"])
         if r.get("invalid_reason"):
             remark_parts.append(r["invalid_reason"])
         if r.get("intercept_reason"):
@@ -611,17 +671,22 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
             ],
         ),
         (
+            "证据待核对（evidence_unverified）",
+            [
+                f"礼物【{r['name']}（{r['id']}）】："
+                + "；".join(
+                    f"{dn} {detail['status']}"
+                    for dn, detail in r["dimensions"].items()
+                    if detail["status"] != "通过"
+                )
+                for r in evidence_unverified
+            ],
+        ),
+        (
             "评分校验失败（score_warnings）",
             [
                 f"礼物【{g}】{('维度【' + dn + '】') if dn != '整件' else '整件'}：{reason}"
                 for g, dn, reason in score_warnings
-            ],
-        ),
-        (
-            "理由反向安检降分（reason_penalty_warnings）",
-            [
-                f"礼物【{g}】维度【{dn}】：理由未匹配画像，{original} → {penalized}"
-                for g, dn, original, penalized in reason_penalty_warnings
             ],
         ),
     ]
@@ -681,12 +746,15 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         "incomplete_gifts": invalid_names,
         "info_insufficient": info_insufficient,
         "info_names": info_names,
+        "evidence_status": evidence_status,
+        "evidence_unverified": evidence_unverified,
+        "profile_facts": profile_facts,
+        "gift_facts": gift_facts_map,
         "no_ranked_reason": no_ranked_reason,
         "no_ranked_gifts": no_ranked_gifts,
         # 理由（按礼物 ID）
         "reasons": reasons,
         "reason_warnings": reason_warnings,
-        "reason_penalty_warnings": reason_penalty_warnings,
         # 附加
         "greeting": greeting,
         "advice": advice,

@@ -1,5 +1,5 @@
 """第二次 LLM 调用：按固定四维度与五档标准打分（价格由资料库提供）。"""
-from . import rubric
+from . import evidence, rubric
 from .extractor import call_llm, create_llm_client
 from .profile import profile_to_prompt_block
 
@@ -50,6 +50,13 @@ def _build_task():
         "- dislikes 只降低推荐倾向，不等于禁忌；",
         "- unknown 中的信息尚未确认，不得当作事实使用。",
         "",
+        "【证据引用规则】每个参与打分的维度都必须给出可核对的证据：",
+        "- 画像证据只能引用输入中【画像事实编号】里的编号与事实原文，格式为 \"P01: 事实原文\"；",
+        "- 商品证据只能引用该礼物自己的【商品事实编号】，格式为 \"G001-F01: 事实原文\"；",
+        "- 禁止编造画像或商品中没有的信息，禁止只写“喜欢”等零散字词；",
+        "- evidence 中的 score 必须与 scores 中该礼物该维度的分数完全一致；",
+        "- 分数为 \"unknown\" 的维度不需要提供 evidence 条目。",
+        "",
         "【输出格式 —— 必须严格遵守，否则程序会报错】",
         "你必须且只能输出纯 JSON 字符串。不要输出 Markdown 代码块、表格或解释性文字。",
         "",
@@ -64,6 +71,14 @@ def _build_task():
         '  "reasons": {',
         '    "G001": "因为 TA [画像特征]，这款 [礼物] 能 [价值]"',
         "  },",
+        '  "evidence": {',
+        '    "G001": {',
+        '      "兴趣匹配": {"score": 80, "profile_evidence": "P01: 打游戏", '
+        '"gift_evidence": "G001-F02: 机械轴", "reason": "..."},',
+        '      "当前需求匹配": {"score": 0, "profile_evidence": "P04: 满意的机械键盘", '
+        '"gift_evidence": "G001-F01: 有线", "reason": "..."}',
+        "    }",
+        "  },",
         '  "greeting": "送给收礼人的祝福（50字以内）",',
         '  "advice": "送礼场景建议（100字左右）"',
         "}",
@@ -72,6 +87,7 @@ def _build_task():
         "- scores 与 reasons 必须使用礼物 ID（如 G001）作为键，覆盖清单中的每一个 ID，禁止使用礼物名称作为键",
         "- scores 中每个 ID 必须包含且只包含上述四个固定维度",
         "- 每个维度分值为 100/80/60/40/0 或字符串 \"unknown\"",
+        "- evidence 必须覆盖每个礼物每个非 unknown 维度，且 score 与 scores 一致",
         "- 禁止输出 dimensions 字段；禁止输出 prices 或任何价格信息",
     ])
     return "\n".join(lines)
@@ -92,14 +108,25 @@ def evaluate_gifts(extracted_data: dict) -> dict:
     taboo_list = extracted_data["taboo_list"]
 
     profile_block = profile_to_prompt_block(profile, gift_context)
+    profile_facts = evidence.build_profile_facts(profile, gift_context)
+    gift_facts_map = evidence.build_gift_facts_map(gift_items)
+
+    fact_lines = ["【画像事实编号（证据只能引用这些编号）】"]
+    if profile_facts:
+        for fact in profile_facts:
+            fact_lines.append(f"{fact['id']} ｜ {fact['source']}：{fact['text']}")
+    else:
+        fact_lines.append("（无已确认画像事实，相关维度应返回 unknown）")
 
     gift_text_lines = ["【礼物清单（按 ID 评价，禁止输出价格）】"]
     for index, item in enumerate(gift_items, start=1):
         features = "、".join(item.get("features") or []) or "无"
         scenes = "、".join(item.get("scenes") or []) or "无"
+        facts = gift_facts_map[item["id"]]
+        fact_text = "；".join(f"{fact['id']}={fact['text']}" for fact in facts) or "无"
         gift_text_lines.append(
             f"{index}. ID={item['id']} ｜ 名称：{item['name']} ｜ 类别：{item.get('category') or '未记录'} "
-            f"｜ 特点：{features} ｜ 适用场景：{scenes}"
+            f"｜ 特点：{features} ｜ 适用场景：{scenes} ｜ 事实编号：{fact_text}"
         )
 
     extra_blocks = ""
@@ -111,6 +138,7 @@ def evaluate_gifts(extracted_data: dict) -> dict:
     input_text = (
         "\n".join(gift_text_lines)
         + "\n\n【收礼人画像（用户已确认）】\n" + profile_block
+        + "\n\n" + "\n".join(fact_lines)
         + extra_blocks
     )
 

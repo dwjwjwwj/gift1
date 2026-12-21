@@ -15,6 +15,7 @@ STATUS_LABELS = {
     "taboo": "⛔ 禁忌拦截",
     "invalid_scoring": "⚠️ 评分无效",
     "info_insufficient": "⚠️ 信息不足",
+    "evidence_unverified": "⚠️ 证据待核对",
     "unknown": "❓ 未知",
 }
 RANK_EMOJIS = ["🥇", "🥈", "🥉"]
@@ -147,6 +148,16 @@ def render_gift_card(item, result, rank=None):
         columns[2].metric("预估价格", price_display(item["price"]))
 
         st.markdown(f"**推荐理由**：{result['reasons'].get(gift_id, '（模型未提供理由）')}")
+        evidence_record = (result.get("evidence_status") or {}).get(gift_id)
+        if evidence_record:
+            with st.expander("维度依据（编号 + 原文）"):
+                for dim, detail in evidence_record["dimensions"].items():
+                    st.markdown(
+                        f"- **{dim}（{detail['score']}）**："
+                        f"画像 `{detail['profile_evidence'] or '无'}` ｜ "
+                        f"商品 `{detail['gift_evidence'] or '无'}`"
+                    )
+                st.caption("编号与原文匹配只证明引用存在，不证明推荐逻辑正确，请人工核对。")
         st.caption("计算推导（价格来自资料库，AI 只打分）；核心分=兴趣匹配原始分，不随送礼目标权重变化。")
         st.code(item["formula"], language=None)
 
@@ -183,6 +194,18 @@ def render_warnings(result):
         )
         warning_count += 1
 
+    for record in result.get("evidence_unverified", []):
+        failed = "、".join(
+            f"{dim}（{detail['status']}）"
+            for dim, detail in record["dimensions"].items()
+            if detail["status"] != "通过"
+        )
+        st.warning(
+            f"证据待核对：礼物【{record['name']}（{record['id']}）】，{failed}。"
+            f"暂不参与排名，请人工核对或补评。"
+        )
+        warning_count += 1
+
     for gift, dimension, reason in result["score_warnings"]:
         dimension_text = f"维度【{dimension}】" if dimension != "整件" else "整件"
         st.warning(
@@ -193,13 +216,8 @@ def render_warnings(result):
 
     if result.get("invalid_scoring"):
         st.info("存在评分无效的礼物：可重新点击评估，或人工核对评分数据；程序不会自动补分。")
-
-    for gift, dimension, original, penalized in result["reason_penalty_warnings"]:
-        st.warning(
-            f"理由反向安检降分：礼物【{gift}】维度【{dimension}】，"
-            f"理由未匹配画像，{original} → {penalized}。"
-        )
-        warning_count += 1
+    if result.get("evidence_unverified"):
+        st.info("证据待核对不等于推荐无效，但程序不会把它当作已验证高分；请人工核对理由是否合理。")
 
     for gift, reason in result["reason_warnings"]:
         st.warning(f"推荐理由警告：礼物【{gift}】，{reason}。")
@@ -252,6 +270,23 @@ def build_detail_rows(result):
                 f"未评分维度：{'、'.join(record['unknown_dimensions'])}"
                 f"；已知维度：{known_text}（请补充画像后重新评估）"
             ),
+        })
+
+    for record in result.get("evidence_unverified", []):
+        failed = "、".join(
+            f"{dim}（{detail['status']}）"
+            for dim, detail in record["dimensions"].items()
+            if detail["status"] != "通过"
+        )
+        rows.append({
+            "排名": "-",
+            "ID": record["id"],
+            "礼物名称": record["name"],
+            "预估价格": price_display(result["prices"].get(record["id"])),
+            "状态": STATUS_LABELS["evidence_unverified"],
+            "综合推荐评分": "-",
+            "核心分（兴趣匹配）": "-",
+            "备注": f"证据待核对：{failed}（不参与排名）",
         })
 
     for record in result.get("invalid_scoring", []):
@@ -483,6 +518,11 @@ if result is not None and not st.session_state.conditions_modified:
                     "本次暂无可正式推荐的礼物：关键信息不足，暂不评分。"
                     "未知不等于 0 分，请补充画像后重新评估。"
                 )
+            elif result.get("no_ranked_reason") == "evidence_unverified":
+                st.warning(
+                    "本次暂无可正式推荐的礼物：推荐依据待核对或补评。"
+                    "编号匹配不等于逻辑正确，请人工核对理由。"
+                )
             else:
                 st.warning(
                     "本次暂无可正式推荐的礼物：所有候选评分不完整或非法。"
@@ -512,6 +552,19 @@ if result is not None and not st.session_state.conditions_modified:
                             st.markdown(f"- {dim}：{score}")
                     else:
                         st.markdown("**已知维度得分**：无")
+
+        if result.get("evidence_unverified"):
+            st.subheader("⚠️ 证据待核对（未参与排名）")
+            st.caption("编号与原文匹配只证明引用存在，请人工核对理由是否合理；必要时补评。")
+            for record in result["evidence_unverified"]:
+                with st.container(border=True):
+                    st.subheader(f"{record['name']}（{record['id']}）")
+                    for dim, detail in record["dimensions"].items():
+                        st.markdown(
+                            f"- **{dim}（{detail['score']}）**：{detail['status']} ｜ "
+                            f"画像 `{detail['profile_evidence'] or '无'}` ｜ "
+                            f"商品 `{detail['gift_evidence'] or '无'}`"
+                        )
 
     with detail_tab:
         st.dataframe(build_detail_rows(result), width="stretch", hide_index=True)
