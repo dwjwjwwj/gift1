@@ -1,0 +1,47 @@
+[
+  {
+    "id": "G001",
+    "name": "机械键盘 A",
+    "price": 249,
+    "category": "数码",
+    "features": ["有线", "机械轴"],
+    "scenes": ["游戏", "电脑操作"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G002",
+    "name": "电脑双肩包 B",
+    "price": 159,
+    "category": "箱包",
+    "features": ["可装 15.6 英寸电脑"],
+    "scenes": ["上课", "通勤"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G003",
+    "name": "绘画工具套装 C",
+    "price": 89,
+    "category": "文具",
+    "features": ["素描笔", "画本"],
+    "scenes": ["手绘创作"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G004",
+    "name": "动漫摆件 D",
+    "price": 129,
+    "category": "摆件",
+    "features": ["装饰", "收藏"],
+    "scenes": ["动漫爱好"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G005",
+    "name": "银色手链 E",
+    "price": 199,
+    "category": "饰品",
+    "features": ["简约款式"],
+    "scenes": ["日常佩戴"],
+    "source": "模拟教学数据"
+  }
+]

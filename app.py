@@ -1,7 +1,7 @@
 """礼物挑选助手 Streamlit 网页版。"""
 import streamlit as st
 
-from core import engine, evaluator, extractor
+from core import catalog, engine, evaluator, extractor
 from core import profile as profile_core
 
 
@@ -26,12 +26,21 @@ PROFILE_HELP = {
     "unknown": "待确认信息，不让 AI 自行猜测。",
 }
 
+try:
+    CATALOG = catalog.load_catalog()
+    CATALOG_ERROR = ""
+except Exception as exc:  # 资料库缺失或格式错误时页面提示，不崩溃
+    CATALOG = []
+    CATALOG_ERROR = f"礼物资料库加载失败：{exc}"
+CATALOG_BY_ID = {item["id"]: item for item in CATALOG}
+
 
 st.session_state.setdefault("parse_succeeded", False)
 st.session_state.setdefault("extracted_data", None)
 st.session_state.setdefault("ranking_result", None)
 st.session_state.setdefault("conditions_modified", False)
 st.session_state.setdefault("parse_notes", [])
+st.session_state.setdefault("unmatched_gifts", [])
 
 
 def invalidate_recommendations():
@@ -40,15 +49,20 @@ def invalidate_recommendations():
     st.session_state.conditions_modified = True
 
 
-def build_extracted_data(raw_gifts, profile_data, gift_context):
-    """把人工校对后的结构化字段转换为 core 输入结构。"""
-    raw_gifts = (raw_gifts or "").strip()
-    if not raw_gifts or raw_gifts.lower() in ("无", "none"):
-        raise ValueError("礼物清单不能为空，请至少填写 2 个备选礼物。")
+def format_gift_option(gift_id):
+    item = CATALOG_BY_ID.get(gift_id)
+    return catalog.format_option(item) if item else gift_id
 
-    gift_list = [g.strip() for g in raw_gifts.replace("，", ",").split(",") if g.strip()]
-    if len(gift_list) < 2:
-        raise ValueError("至少需要 2 个礼物，请列出更多备选。")
+
+def build_extracted_data(gift_ids, profile_data, gift_context):
+    """把人工确认的礼物 ID、结构化画像与送礼条件转换为 core 输入结构。"""
+    gift_ids = list(gift_ids or [])
+    if len(gift_ids) < 2:
+        raise ValueError("至少需要选择 2 个礼物（来自资料库）。")
+
+    gift_items = catalog.get_items_by_ids(gift_ids, CATALOG)
+    if len(gift_items) < 2:
+        raise ValueError("至少需要选择 2 个礼物（来自资料库）。")
 
     profile = {}
     for field, label in profile_core.PROFILE_FIELDS.items():
@@ -94,9 +108,13 @@ def build_extracted_data(raw_gifts, profile_data, gift_context):
         "taboos": taboo_list,
     }
 
+    names = [item["name"] for item in gift_items]
     return {
-        "raw_gifts": raw_gifts,
-        "gift_list": gift_list,
+        "raw_gifts": "，".join(names),
+        "gift_list": names,
+        "gift_items": gift_items,
+        "gift_ids": [item["id"] for item in gift_items],
+        "unmatched_gifts": list(st.session_state.unmatched_gifts),
         "profile": profile,
         "gift_context": context,
         "profile_notes": [],
@@ -115,8 +133,9 @@ def price_display(price):
 
 
 def render_gift_card(item, result, rank=None):
+    gift_id = item["id"]
     gift = item["gift"]
-    title = f"{RANK_EMOJIS[rank]} {gift}" if rank is not None else gift
+    title = f"{RANK_EMOJIS[rank]} {gift}（{gift_id}）" if rank is not None else f"{gift}（{gift_id}）"
     with st.container(border=True):
         st.subheader(title)
         if item.get("incomplete"):
@@ -127,8 +146,8 @@ def render_gift_card(item, result, rank=None):
         columns[1].metric("核心分", item["core_score"])
         columns[2].metric("预估价格", price_display(item["price"]))
 
-        st.markdown(f"**推荐理由**：{result['reasons'].get(gift, '（模型未提供理由）')}")
-        st.caption("计算推导")
+        st.markdown(f"**推荐理由**：{result['reasons'].get(gift_id, '（模型未提供理由）')}")
+        st.caption("计算推导（价格来自资料库，AI 只打分）")
         st.code(item["formula"], language=None)
 
 
@@ -143,10 +162,11 @@ def render_warnings(result):
         st.warning(detail)
         warning_count += 1
 
-    for gift in result["removed"]:
-        reason = result.get("interception_reasons", {}).get(gift)
+    name_by_id = result.get("name_by_id", {})
+    for gift_id in result["removed"]:
+        reason = result.get("interception_reasons", {}).get(gift_id)
         if reason:
-            st.warning(f"礼物【{gift}】：{reason}")
+            st.warning(f"礼物【{name_by_id.get(gift_id, gift_id)}（{gift_id}）】：{reason}")
             warning_count += 1
 
     for gift, dimension, reason in result["score_warnings"]:
@@ -168,8 +188,7 @@ def render_warnings(result):
         warning_count += 1
 
     for gift, reason in result["reason_warnings"]:
-        current_reason = result["reasons"].get(gift, "（模型未提供理由）")
-        st.warning(f"推荐理由警告：礼物【{gift}】，{reason}。当前理由：{current_reason}")
+        st.warning(f"推荐理由警告：礼物【{gift}】，{reason}。")
         warning_count += 1
 
     if warning_count == 0:
@@ -181,6 +200,7 @@ def build_detail_rows(result):
     for rank, item in enumerate(result["results"], start=1):
         rows.append({
             "排名": str(rank),
+            "ID": item["id"],
             "礼物名称": item["gift"],
             "预估价格": price_display(item["price"]),
             "状态": STATUS_LABELS.get(item["status"], item["status"]),
@@ -189,29 +209,49 @@ def build_detail_rows(result):
             "备注": "评价不完整" if item.get("incomplete") else "",
         })
 
-    for gift in result["removed"]:
-        status = result["status_map"].get(gift, "unknown")
+    for item in result["price_unknown_recommendations"]:
+        remark_parts = ["价格待确认，不参与排名"]
+        if item.get("incomplete"):
+            remark_parts.append("评价不完整")
         rows.append({
             "排名": "-",
-            "礼物名称": gift,
-            "预估价格": price_display(result["prices"].get(gift)),
+            "ID": item["id"],
+            "礼物名称": item["gift"],
+            "预估价格": "待确认",
+            "状态": STATUS_LABELS.get(item["status"], item["status"]),
+            "最终得分": f"{item['total']}%",
+            "核心分": str(item["core_score"]),
+            "备注": "；".join(remark_parts),
+        })
+
+    name_by_id = result.get("name_by_id", {})
+    for gift_id in result["removed"]:
+        status = result["status_map"].get(gift_id, "unknown")
+        rows.append({
+            "排名": "-",
+            "ID": gift_id,
+            "礼物名称": name_by_id.get(gift_id, gift_id),
+            "预估价格": price_display(result["prices"].get(gift_id)),
             "状态": STATUS_LABELS.get(status, status),
             "最终得分": "-",
             "核心分": "-",
-            "备注": result.get("interception_reasons", {}).get(gift, "具体原因缺失，请重新评估"),
+            "备注": result.get("interception_reasons", {}).get(gift_id, "具体原因缺失，请重新评估"),
         })
     return rows
 
 
 st.title("🎁 礼物挑选助手")
-st.caption("先解析需求并人工校对，再开始评估打分。")
+st.caption("先生成结构化画像并人工确认，再从资料库选择礼物开始评估。")
+
+if CATALOG_ERROR:
+    st.error(CATALOG_ERROR)
 
 st.header("1. 输入与解析")
 raw_input = st.text_area(
     "送礼需求",
     key="raw_input",
     height=140,
-    placeholder="例如：送同事小王，喜欢玩原神，备选机械键盘、口红，预算500元以内……",
+    placeholder="例如：送同事小王，喜欢玩原神，候选机械键盘、电脑双肩包，预算500元以内……",
 )
 
 if st.button("解析需求", type="primary"):
@@ -219,6 +259,7 @@ if st.button("解析需求", type="primary"):
     st.session_state.extracted_data = None
     st.session_state.ranking_result = None
     st.session_state.conditions_modified = False
+    st.session_state.unmatched_gifts = []
 
     if not raw_input.strip():
         st.error("请输入送礼需求后再解析。")
@@ -232,7 +273,14 @@ if st.button("解析需求", type="primary"):
             st.session_state.extracted_data = extracted
             st.session_state.parse_succeeded = True
             st.session_state.parse_notes = extracted.get("profile_notes", [])
-            st.session_state.gifts_input = extracted["raw_gifts"]
+
+            matched_ids, unmatched = catalog.match_names_to_ids(extracted["gift_list"], CATALOG)
+            st.session_state.gift_ids_input = matched_ids
+            st.session_state.unmatched_gifts = unmatched
+
+            # T02：礼物清单改由资料库多选，旧自由文本 key 一并清理
+            if "gifts_input" in st.session_state:
+                del st.session_state["gifts_input"]
 
             profile_data = extracted["profile"]
             for field in profile_core.PROFILE_FIELDS:
@@ -244,7 +292,7 @@ if st.button("解析需求", type="primary"):
             st.session_state.gc_budget_max = int(context["budget_max"] or 0)
             st.session_state.gc_priority = context["priority"]
             st.session_state.gc_taboos = "，".join(context["taboos"])
-            st.success("解析成功，请人工校对以下字段。")
+            st.success("解析成功，请人工校对画像与礼物选择。")
 
 if st.session_state.parse_succeeded:
     st.header("2. 人工校对")
@@ -255,12 +303,42 @@ if st.session_state.parse_succeeded:
             for note in st.session_state.parse_notes:
                 st.warning(note)
 
-    st.text_input(
-        "礼物清单",
-        key="gifts_input",
+    st.subheader("礼物清单（来自资料库）")
+    extracted_data = st.session_state.extracted_data or {}
+    if extracted_data.get("raw_gifts"):
+        st.caption(f"解析得到的候选礼物：{extracted_data['raw_gifts']}")
+    if st.session_state.unmatched_gifts:
+        st.warning(
+            "以下礼物不在资料库，已忽略（资料缺失）："
+            + "、".join(st.session_state.unmatched_gifts)
+        )
+
+    st.multiselect(
+        "选择礼物（至少 2 件）",
+        options=[item["id"] for item in CATALOG],
+        format_func=format_gift_option,
+        key="gift_ids_input",
         on_change=invalidate_recommendations,
-        help="中英文逗号分隔，至少 2 个。",
+        help="只能从资料库选择；价格与 ID 均以资料库为准。",
     )
+
+    selected_ids = st.session_state.gift_ids_input or []
+    selected_items = [CATALOG_BY_ID[gid] for gid in selected_ids if gid in CATALOG_BY_ID]
+    if selected_items:
+        st.dataframe(
+            [
+                {
+                    "ID": item["id"],
+                    "名称": item["name"],
+                    "价格": price_display(item["price"]),
+                    "类别": item["category"],
+                    "来源": item["source"],
+                }
+                for item in selected_items
+            ],
+            width="stretch",
+            hide_index=True,
+        )
 
     st.subheader("人物画像")
     for field, label in profile_core.PROFILE_FIELDS.items():
@@ -310,7 +388,7 @@ if st.session_state.parse_succeeded:
                 "taboos": profile_core.split_list_text(st.session_state.gc_taboos),
             }
             current_data = build_extracted_data(
-                st.session_state.gifts_input,
+                st.session_state.gift_ids_input,
                 profile_payload,
                 context_payload,
             )
@@ -338,19 +416,15 @@ if result is not None and not st.session_state.conditions_modified:
     ])
 
     with top_tab:
-        formal_top3 = [
-            item for item in result["top3"]
-            if item["status"] == "ok" and item["price"] is not None
-        ]
-        if formal_top3:
-            for rank, item in enumerate(formal_top3):
+        if result["top3"]:
+            for rank, item in enumerate(result["top3"]):
                 render_gift_card(item, result, rank)
         else:
             st.info("暂无价格明确且通过预算、禁忌筛选的礼物。")
 
         if result["price_unknown_recommendations"]:
-            st.subheader("⚠️ 待确认价格推荐 (未进行预算拦截)")
-            st.caption("以下礼物仍按总分、核心分降序排列，请确认价格后再决策。")
+            st.subheader("⚠️ 待确认价格推荐 (不参与正式排名)")
+            st.caption("资料库缺少可靠价格，以下仅展示得分与理由，请人工核实。")
             for item in result["price_unknown_recommendations"]:
                 render_gift_card(item, result)
 
@@ -360,14 +434,17 @@ if result is not None and not st.session_state.conditions_modified:
     with blocked_tab:
         if result["removed"]:
             blocked_rows = []
-            for gift in result["removed"]:
-                status = result["status_map"].get(gift, "unknown")
+            for gift_id in result["removed"]:
+                status = result["status_map"].get(gift_id, "unknown")
                 blocked_rows.append({
-                    "礼物名称": gift,
+                    "ID": gift_id,
+                    "礼物名称": result.get("name_by_id", {}).get(gift_id, gift_id),
                     "状态": STATUS_LABELS.get(status, status),
-                    "拦截原因": result.get("interception_reasons", {}).get(gift, "具体原因缺失，请重新评估"),
-                    "预估价格": price_display(result["prices"].get(gift)),
-                    "模型理由": result["reasons"].get(gift, "（模型未提供理由）"),
+                    "拦截原因": result.get("interception_reasons", {}).get(
+                        gift_id, "具体原因缺失，请重新评估"
+                    ),
+                    "预估价格": price_display(result["prices"].get(gift_id)),
+                    "模型理由": result["reasons"].get(gift_id, "（模型未提供理由）"),
                 })
             st.dataframe(blocked_rows, width="stretch", hide_index=True)
         else:

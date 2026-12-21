@@ -1,15 +1,15 @@
-"""第二次 LLM 调用：维度拆解、价格估算和满足度打分。"""
+"""第二次 LLM 调用：维度拆解与满足度打分（价格由资料库提供）。"""
 from .extractor import call_llm, create_llm_client
 from .profile import profile_to_prompt_block
 
 
 # ============================================================================
 # 任务提示词 —— 绝对禁止 Markdown，只输出纯 JSON
-#    修改点：价格允许 null；reasons 强制溯源格式
+#    T02：移除价格估算，禁止输出价格字段；scores/reasons 按礼物 ID 关联
 # ============================================================================
 task = (
     "你是一名礼物挑选助手。请严格依据用户提供的【礼物清单】和【收礼人画像】，"
-    "完成维度拆解、价格估算和满足度打分。加权计算、排序、拦截、渲染全部由程序完成，"
+    "完成维度拆解和满足度打分。加权计算、排序、拦截、价格、渲染全部由程序完成，"
     "你只负责输出 JSON。\n"
     "\n"
     "【维度拆解规则】根据收礼人画像拆解出 3-4 个需求维度，权重固定："
@@ -18,10 +18,8 @@ task = (
     "【满足度打分规则】每个礼物对每个维度的满足度只能取以下档位之一："
     "100（完全满足）、80（高度满足）、60（一般满足）、40（低度满足）、0（不满足）。\n"
     "\n"
-    "【价格估算规则】请根据常识合理估算每个礼物的价格（整数，单位元）。"
-    "⚠️ 关键规则：如果无法准确估算价格（例如商品过于小众、价格波动极大、或你完全没有把握），"
-    "必须输出 JSON 的 null 值，而不是瞎编一个 0 或任意数字。"
-    "程序看到 null 会标记为『价格待确认』并跳过预算拦截，由用户人工核实。\n"
+    "【价格规则】价格由程序从礼物资料库读取，你不得估算、修改或输出任何价格。"
+    "输出中禁止出现 prices 字段；如果出现，程序会直接忽略。\n"
     "\n"
     "【推荐理由溯源规则】reasons 字段必须严格使用以下句式格式："
     "因为 TA [画像中的某个具体特征]，这款 [礼物名] 能 [带来什么具体价值/体验/帮助]。"
@@ -46,18 +44,13 @@ task = (
     '    ...\n'
     '  ],\n'
     '  "scores": {\n'
-    '    "礼物名A": {"维度1": 100, "维度2": 0, ...},\n'
-    '    "礼物名B": {...},\n'
-    '    ... （必须覆盖礼物清单中每一个礼物、每一个维度，禁止遗漏）\n'
-    '  },\n'
-    '  "prices": {\n'
-    '    "礼物名A": 299,\n'
-    '    "礼物名B": null,\n'
-    '    ... （覆盖礼物清单中每一个礼物；不确定时必须为 null）\n'
+    '    "G001": {"维度1": 100, "维度2": 0, ...},\n'
+    '    "G002": {...},\n'
+    '    ... （必须以礼物 ID 为键，覆盖清单中的每一个 ID，禁止遗漏）\n'
     '  },\n'
     '  "reasons": {\n'
-    '    "礼物名A": "因为 TA [画像特征]，这款 [礼物] 能 [价值]",\n'
-    '    ... （必须覆盖每一个礼物，且严格遵守溯源句式）\n'
+    '    "G001": "因为 TA [画像特征]，这款 [礼物] 能 [价值]",\n'
+    '    ... （必须以礼物 ID 为键，覆盖每一个 ID）\n'
     '  },\n'
     '  "greeting": "送给收礼人的祝福（50字以内）",\n'
     '  "advice": "送礼场景建议（100字左右：怎么送、什么时机送、搭配什么小物件等）"\n'
@@ -65,18 +58,19 @@ task = (
     "\n"
     "硬性约束：\n"
     "- dimensions 中所有 weight 之和必须等于 100\n"
-    "- scores 必须覆盖礼物清单中的每一个礼物，且每个礼物必须包含所有维度的分数——禁止遗漏任何礼物或任何维度\n"
-    "- prices 必须覆盖礼物清单中的每一个礼物；有把握时给正整数，没把握时给 null（绝对不能给 0）\n"
-    "- reasons 必须覆盖每一个礼物，且严格遵守\"因为 TA ... 这款 ... 能 ...\"的溯源句式\n"
+    "- scores 与 reasons 必须使用礼物 ID（如 G001）作为键，禁止使用礼物名称作为键\n"
+    "- scores 必须覆盖礼物清单中的每一个 ID，且每个 ID 必须包含所有维度的分数\n"
+    "- reasons 必须覆盖每一个 ID，且严格遵守\"因为 TA ... 这款 ... 能 ...\"的溯源句式\n"
     "- 每个满足度只能是 0/40/60/80/100 之一\n"
+    "- 禁止输出 prices 或任何价格信息\n"
 )
 
 
 def evaluate_gifts(extracted_data: dict) -> dict:
-    """执行第二次 LLM 调用，返回模型原始 JSON。"""
+    """执行第二次 LLM 调用，返回模型原始 JSON（scores/reasons 按礼物 ID）。"""
     llm_client, llm_model = create_llm_client()
 
-    gift_list = extracted_data["gift_list"]
+    gift_items = extracted_data["gift_items"]
     profile = extracted_data["profile"]
     gift_context = extracted_data.get("gift_context") or {}
     budget_min = extracted_data["budget_min"]
@@ -85,7 +79,15 @@ def evaluate_gifts(extracted_data: dict) -> dict:
 
     profile_block = profile_to_prompt_block(profile, gift_context)
 
-    gift_text_lines = ["【礼物清单】"] + [f"{i+1}. {g}" for i, g in enumerate(gift_list)]
+    gift_text_lines = ["【礼物清单（按 ID 评价，禁止输出价格）】"]
+    for index, item in enumerate(gift_items, start=1):
+        features = "、".join(item.get("features") or []) or "无"
+        scenes = "、".join(item.get("scenes") or []) or "无"
+        gift_text_lines.append(
+            f"{index}. ID={item['id']} ｜ 名称：{item['name']} ｜ 类别：{item.get('category') or '未记录'} "
+            f"｜ 特点：{features} ｜ 适用场景：{scenes}"
+        )
+
     extra_blocks = ""
     if budget_min is not None or budget_max is not None:
         extra_blocks += f"\n\n【预算范围】{budget_min or 0} - {budget_max or '不限'} 元"
@@ -111,9 +113,24 @@ def evaluate_gifts(extracted_data: dict) -> dict:
         raise ValueError(f"【打分阶段】{result}")
 
     data = result
-    required_keys = {"dimensions", "scores", "reasons", "prices"}
+    required_keys = {"dimensions", "scores", "reasons"}
     missing_keys = required_keys - set(data.keys())
     if missing_keys:
         raise ValueError(f"JSON 缺少必要字段：{missing_keys}")
+
+    # T02：scores / reasons 必须以礼物 ID 为键，键不符直接报错，避免串分或落入补分
+    expected_ids = [item["id"] for item in gift_items]
+    for field_name in ("scores", "reasons"):
+        payload = data[field_name]
+        if not isinstance(payload, dict):
+            raise ValueError(f"模型未按礼物 ID 返回评分：{field_name} 应为以礼物 ID 为键的对象。")
+        actual_ids = list(payload.keys())
+        invalid_ids = sorted(set(actual_ids) - set(expected_ids))
+        absent_ids = [gift_id for gift_id in expected_ids if gift_id not in payload]
+        if invalid_ids or absent_ids:
+            raise ValueError(
+                "模型未按礼物 ID 返回评分："
+                f"{field_name} 应覆盖 {expected_ids}，实际为 {actual_ids}。"
+            )
 
     return data
