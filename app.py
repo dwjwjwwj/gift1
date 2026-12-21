@@ -13,6 +13,7 @@ STATUS_LABELS = {
     "price_unknown": "⚠️ 价格待确认",
     "budget_exceed": "⚠️ 预算超支",
     "taboo": "⛔ 禁忌拦截",
+    "invalid_scoring": "⚠️ 评分无效",
     "unknown": "❓ 未知",
 }
 RANK_EMOJIS = ["🥇", "🥈", "🥉"]
@@ -138,8 +139,6 @@ def render_gift_card(item, result, rank=None):
     title = f"{RANK_EMOJIS[rank]} {gift}（{gift_id}）" if rank is not None else f"{gift}（{gift_id}）"
     with st.container(border=True):
         st.subheader(title)
-        if item.get("incomplete"):
-            st.warning("评价不完整：缺失维度先补 50，再按档位纠正为 60。")
 
         columns = st.columns(3)
         columns[0].metric("匹配度", f"{item['total']}%")
@@ -170,15 +169,15 @@ def render_warnings(result):
             warning_count += 1
 
     for gift, dimension, reason in result["score_warnings"]:
-        st.warning(f"评分异常：礼物【{gift}】维度【{dimension}】，{reason}。")
-        warning_count += 1
-
-    for gift, dimension, original, clamped in result["score_clamp_warnings"]:
+        dimension_text = f"维度【{dimension}】" if dimension != "整件" else "整件"
         st.warning(
-            f"打分档位纠正：礼物【{gift}】维度【{dimension}】，"
-            f"{original} → {clamped}。"
+            f"评分无效：礼物【{gift}】{dimension_text}，{reason}。"
+            f"不补分，不参与排名。"
         )
         warning_count += 1
+
+    if result.get("invalid_scoring"):
+        st.info("存在评分无效的礼物：可重新点击评估，或人工核对评分数据；程序不会自动补分。")
 
     for gift, dimension, original, penalized in result["reason_penalty_warnings"]:
         st.warning(
@@ -206,13 +205,11 @@ def build_detail_rows(result):
             "状态": STATUS_LABELS.get(item["status"], item["status"]),
             "最终得分": f"{item['total']}%",
             "核心分": str(item["core_score"]),
-            "备注": "评价不完整" if item.get("incomplete") else "",
+            "备注": "",
         })
 
     for item in result["price_unknown_recommendations"]:
         remark_parts = ["价格待确认，不参与排名"]
-        if item.get("incomplete"):
-            remark_parts.append("评价不完整")
         rows.append({
             "排名": "-",
             "ID": item["id"],
@@ -222,6 +219,18 @@ def build_detail_rows(result):
             "最终得分": f"{item['total']}%",
             "核心分": str(item["core_score"]),
             "备注": "；".join(remark_parts),
+        })
+
+    for record in result.get("invalid_scoring", []):
+        rows.append({
+            "排名": "-",
+            "ID": record["id"],
+            "礼物名称": record["name"],
+            "预估价格": price_display(result["prices"].get(record["id"])),
+            "状态": STATUS_LABELS["invalid_scoring"],
+            "最终得分": "-",
+            "核心分": "-",
+            "备注": "；".join(record["reasons"]) + "（不补分，不参与排名）",
         })
 
     name_by_id = result.get("name_by_id", {})
@@ -419,6 +428,11 @@ if result is not None and not st.session_state.conditions_modified:
         if result["top3"]:
             for rank, item in enumerate(result["top3"]):
                 render_gift_card(item, result, rank)
+        elif result.get("no_ranked_gifts"):
+            st.warning(
+                "本次暂无可正式推荐的礼物：所有候选评分不完整或非法。"
+                "程序不补分、不伪造排名；可重新点击评估，或人工核对评分数据。"
+            )
         else:
             st.info("暂无价格明确且通过预算、禁忌筛选的礼物。")
 
