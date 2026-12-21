@@ -1,7 +1,7 @@
 """礼物挑选助手 Streamlit 网页版。"""
 import streamlit as st
 
-from core import catalog, engine, evaluator, extractor
+from core import catalog, engine, evaluator, extractor, rubric
 from core import profile as profile_core
 
 
@@ -142,17 +142,20 @@ def render_gift_card(item, result, rank=None):
         st.subheader(title)
 
         columns = st.columns(3)
-        columns[0].metric("匹配度", f"{item['total']}%")
+        columns[0].metric("综合推荐评分", f"{item['total']:g}/100")
         columns[1].metric("核心分（兴趣匹配）", item["core_score"])
         columns[2].metric("预估价格", price_display(item["price"]))
 
         st.markdown(f"**推荐理由**：{result['reasons'].get(gift_id, '（模型未提供理由）')}")
-        st.caption("计算推导（价格来自资料库，AI 只打分）")
+        st.caption("计算推导（价格来自资料库，AI 只打分）；核心分=兴趣匹配原始分，不随送礼目标权重变化。")
         st.code(item["formula"], language=None)
 
 
 def render_warnings(result):
     warning_count = 0
+
+    if result.get("priority_note"):
+        st.info(result["priority_note"])
 
     price_details = result.get("price_warning_details") or [
         f"礼物【{gift}】价格待确认，未进行预算拦截。"
@@ -215,8 +218,8 @@ def build_detail_rows(result):
             "礼物名称": item["gift"],
             "预估价格": price_display(item["price"]),
             "状态": STATUS_LABELS.get(item["status"], item["status"]),
-            "最终得分": f"{item['total']}%",
-            "核心分": str(item["core_score"]),
+            "综合推荐评分": f"{item['total']:g}/100",
+            "核心分（兴趣匹配）": str(item["core_score"]),
             "备注": "",
         })
 
@@ -228,8 +231,8 @@ def build_detail_rows(result):
             "礼物名称": item["gift"],
             "预估价格": "待确认",
             "状态": STATUS_LABELS.get(item["status"], item["status"]),
-            "最终得分": f"{item['total']}%",
-            "核心分": str(item["core_score"]),
+            "综合推荐评分": f"{item['total']:g}/100",
+            "核心分（兴趣匹配）": str(item["core_score"]),
             "备注": "；".join(remark_parts),
         })
 
@@ -243,8 +246,8 @@ def build_detail_rows(result):
             "礼物名称": record["name"],
             "预估价格": price_display(result["prices"].get(record["id"])),
             "状态": STATUS_LABELS["info_insufficient"],
-            "最终得分": "-",
-            "核心分": "-",
+            "综合推荐评分": "-",
+            "核心分（兴趣匹配）": "-",
             "备注": (
                 f"未评分维度：{'、'.join(record['unknown_dimensions'])}"
                 f"；已知维度：{known_text}（请补充画像后重新评估）"
@@ -258,8 +261,8 @@ def build_detail_rows(result):
             "礼物名称": record["name"],
             "预估价格": price_display(result["prices"].get(record["id"])),
             "状态": STATUS_LABELS["invalid_scoring"],
-            "最终得分": "-",
-            "核心分": "-",
+            "综合推荐评分": "-",
+            "核心分（兴趣匹配）": "-",
             "备注": "；".join(record["reasons"]) + "（不补分，不参与排名）",
         })
 
@@ -272,8 +275,8 @@ def build_detail_rows(result):
             "礼物名称": name_by_id.get(gift_id, gift_id),
             "预估价格": price_display(result["prices"].get(gift_id)),
             "状态": STATUS_LABELS.get(status, status),
-            "最终得分": "-",
-            "核心分": "-",
+            "综合推荐评分": "-",
+            "核心分（兴趣匹配）": "-",
             "备注": result.get("interception_reasons", {}).get(gift_id, "具体原因缺失，请重新评估"),
         })
     return rows
@@ -311,7 +314,7 @@ if st.button("解析需求", type="primary"):
         else:
             st.session_state.extracted_data = extracted
             st.session_state.parse_succeeded = True
-            st.session_state.parse_notes = extracted.get("profile_notes", [])
+            st.session_state.parse_notes = list(extracted.get("profile_notes", []))
 
             matched_ids, unmatched = catalog.match_names_to_ids(extracted["gift_list"], CATALOG)
             st.session_state.gift_ids_input = matched_ids
@@ -329,7 +332,10 @@ if st.button("解析需求", type="primary"):
             st.session_state.gc_relationship = context["relationship"]
             st.session_state.gc_occasion = context["occasion"]
             st.session_state.gc_budget_max = int(context["budget_max"] or 0)
-            st.session_state.gc_priority = context["priority"]
+            priority_profile, priority_note = rubric.resolve_profile(context["priority"])
+            st.session_state.gc_priority = priority_profile
+            if priority_note:
+                st.session_state.parse_notes.append(priority_note)
             st.session_state.gc_taboos = "，".join(context["taboos"])
             st.success("解析成功，请人工校对画像与礼物选择。")
 
@@ -400,7 +406,20 @@ if st.session_state.parse_succeeded:
         on_change=invalidate_recommendations,
         help="0 表示未设置预算上限；设置后按该上限拦截超预算礼物。",
     )
-    st.text_input("送礼目标", key="gc_priority", on_change=invalidate_recommendations)
+    st.selectbox(
+        "送礼目标",
+        options=list(rubric.WEIGHT_PROFILES.keys()),
+        key="gc_priority",
+        on_change=invalidate_recommendations,
+        help="由程序按目标选择权重，AI 不参与心算。",
+    )
+    active_profile, _ = rubric.resolve_profile(st.session_state.gc_priority)
+    active_weights = rubric.WEIGHT_PROFILES[active_profile]
+    st.caption(
+        f"当前权重（{active_profile}）："
+        + " / ".join(f"{name} {weight}" for name, weight in active_weights.items())
+        + "（合计 100）"
+    )
     st.text_input(
         "明确禁忌",
         key="gc_taboos",

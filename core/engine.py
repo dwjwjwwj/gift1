@@ -37,8 +37,15 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     if not isinstance(data, dict):
         raise ValueError("评分结果无法解析：顶层应为 JSON 对象。")
 
-    # T04：评价维度由程序固定，模型返回的 dimensions 一律忽略
-    dimensions = [dict(d) for d in rubric.DIMENSIONS]
+    # T05：维度固定；权重按送礼目标选择并严格校验（模型返回的 dimensions 一律忽略）
+    priority = gift_context.get("priority", "")
+    weight_profile, priority_note = rubric.resolve_profile(priority)
+    weights = rubric.validate_weights(rubric.WEIGHT_PROFILES[weight_profile])
+    rubric.validate_dimensions(rubric.DIMENSIONS)
+    dimensions = [
+        {"name": dim["name"], "weight": weights[dim["name"]], "category": dim["category"]}
+        for dim in rubric.DIMENSIONS
+    ]
 
     scores_raw = data.get("scores")
     if not isinstance(scores_raw, dict):
@@ -241,17 +248,9 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
             interception_reasons[gift_id] = "；".join(interception_details)
 
     # ========================================================================
-    # 权重归一化
+    # 权重：已按送礼目标校验为合计 100，不再做自动归一化
     # ========================================================================
-    total_weight = sum(float(d.get("weight", 0)) for d in dimensions)
-    if abs(total_weight - 100.0) > 0.01:
-        if total_weight > 0:
-            scale = 100.0 / total_weight
-            for d in dimensions:
-                d["weight"] = round(float(d["weight"]) * scale, 2)
-            total_weight = sum(d["weight"] for d in dimensions)
-        else:
-            raise ValueError("所有维度权重为 0，无法计算。")
+    total_weight = sum(d["weight"] for d in dimensions)
 
     core_dimensions = [d for d in dimensions if d.get("category") == "核心爱好"]
     core_total_weight = sum(float(d["weight"]) for d in core_dimensions)
@@ -394,7 +393,14 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     lines.append(f"> 预算范围：{budget_str} 元")
     if taboo_list:
         lines.append(f"> 禁忌词：{', '.join(taboo_list)}")
-    lines.append(f"> 权重总和校验：{round(total_weight, 2)}%（计算由 Python 完成）")
+    weight_text = (
+        f"兴趣{weights['兴趣匹配']:g} / 当前需求{weights['当前需求匹配']:g} / "
+        f"日常实用{weights['日常实用性']:g} / 送礼场合{weights['送礼场合匹配']:g}"
+    )
+    lines.append(f"> 送礼目标：{weight_profile}（权重 {weight_text}，合计 100）")
+    if priority_note:
+        lines.append(f"> 送礼目标说明：{priority_note}")
+    lines.append(f"> 权重合计校验：{round(total_weight, 2):g}（由程序校验，不自动归一化）")
     lines.append(f"> 价格来源：礼物资料库 data/gifts.json（AI 不参与估价）")
     lines.append(
         f"> 通过筛选礼物数：{len(ranked_ids)} / {len(gift_ids)}"
@@ -422,9 +428,9 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     # === 计算与校验说明 ===
     lines.append("### 📝 计算与校验说明")
     lines.append("")
-    lines.append("- **固定维度与权重**：兴趣匹配 40 / 当前需求匹配 30 / 日常实用性 20 / 送礼场合匹配 10（权重由程序固定，T05 才按送礼目标调整）。")
-    lines.append("- **总分公式**：总分 = Σ(维度权重 × 维度得分) / 100")
-    lines.append("- **核心分公式**：核心分 = 兴趣匹配得分（核心爱好加权）；排序依次按总分、核心分降序，再按礼物 ID 升序。")
+    lines.append(f"- **送礼目标权重（{weight_profile}）**：{weight_text}（合计 100，由程序校验，不自动归一化）。")
+    lines.append("- **综合评分公式**：综合推荐评分 = Σ(维度分 × 对应权重) / 100；满分 100，不是概率值。")
+    lines.append("- **核心分口径**：核心分 = 兴趣匹配原始分，不随送礼目标权重变化；排序依次按综合评分、核心分降序，再按礼物 ID 升序。")
     lines.append("- **排序规则**：仅评分完整合法且价格明确的礼物进入正式排名；信息不足、评分无效、价格待确认均不排名。")
     lines.append("- **价格来源**：全部取自 data/gifts.json，AI 只打分、不估价。")
     lines.append("- **评分校验**：每维度只能是 0/40/60/80/100 或 unknown；null、维度缺失、非法值一律不补分。")
@@ -464,7 +470,7 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         lines.append("")
         lines.append(f"- **排名**：第 {i + 1} 名")
         lines.append(f"- **礼物 ID**：{gift_id}")
-        lines.append(f"- **匹配度**：**{score}%**")
+        lines.append(f"- **综合推荐评分**：**{score:g}/100**")
         lines.append(f"- **核心分（兴趣匹配）**：**{item['core_score']}**")
         lines.append(f"- **预估价格**：{price_display}")
         lines.append(f"- **计算推导**：`{formula}`")
@@ -484,7 +490,7 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
             lines.append(f"#### {gift}（{gift_id}）")
             lines.append("")
             lines.append(f"- **礼物 ID**：{gift_id}")
-            lines.append(f"- **匹配度**：**{item['total']}%**")
+            lines.append(f"- **综合推荐评分**：**{item['total']:g}/100**")
             lines.append(f"- **核心分（兴趣匹配）**：**{item['core_score']}**")
             lines.append(f"- **推荐理由**：{reason}")
             lines.append("")
@@ -528,12 +534,12 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     # === 完整明细表（含 ID 列） ===
     lines.append("## 📋 完整礼物评估明细表")
     lines.append("")
-    lines.append("| 排名 | ID | 礼物名称 | 预估价格 | 状态 | 最终得分 | 备注 |")
+    lines.append("| 排名 | ID | 礼物名称 | 预估价格 | 状态 | 综合推荐评分 | 备注 |")
     lines.append("|------|----|----------|----------|------|----------|------|")
     rank = 1
     for r in all_for_table:
         status_txt = status_icon.get(r["status"], r["status"])
-        score_txt = f"{r['total']}%" if isinstance(r["total"], (int, float)) else "-"
+        score_txt = f"{r['total']:g}/100" if isinstance(r["total"], (int, float)) else "-"
         rank_txt = rank if r.get("rankable") else "-"
         price_display = "待确认" if r["price"] is None else f"{r['price']} 元"
         remark_parts = []
@@ -554,7 +560,7 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     lines.append("")
 
     # === 维度权重表 ===
-    lines.append("## ⚖️ 维度权重分布")
+    lines.append(f"## ⚖️ 当前送礼目标下的维度权重（{weight_profile}）")
     lines.append("")
     lines.append("| 评价维度 | 权重 | 归类 |")
     lines.append("|----------|------|------|")
@@ -652,6 +658,9 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         "taboo_list": taboo_list,
         # 维度
         "dimensions": dimensions,
+        "weight_profile": weight_profile,
+        "weights": weights,
+        "priority_note": priority_note,
         # 计算结果
         "results": results,
         "top3": top3,
