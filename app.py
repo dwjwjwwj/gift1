@@ -5,21 +5,20 @@ from core import catalog, engine, evaluator, extractor, rubric
 from core import profile as profile_core
 
 
-st.set_page_config(page_title="礼物挑选助手", page_icon="🎁")
+st.set_page_config(page_title="礼物挑选助手")
 
 
 STATUS_LABELS = {
-    "ok": "✅ 可推荐",
-    "price_unknown": "⚠️ 价格待确认",
-    "budget_exceed": "⚠️ 预算超支",
-    "taboo_unknown": "❓ 禁忌待确认",
-    "taboo": "⛔ 禁忌拦截",
-    "invalid_scoring": "⚠️ 评分无效",
-    "info_insufficient": "⚠️ 信息不足",
-    "evidence_unverified": "⚠️ 证据待核对",
-    "unknown": "❓ 未知",
+    "ok": "可推荐",
+    "price_unknown": "价格待确认",
+    "budget_exceed": "预算超支",
+    "taboo_unknown": "禁忌待确认",
+    "taboo": "禁忌拦截",
+    "invalid_scoring": "评分无效",
+    "info_insufficient": "信息不足",
+    "evidence_unverified": "证据待核对",
+    "unknown": "未知",
 }
-RANK_EMOJIS = ["🥇", "🥈", "🥉"]
 PROFILE_HELP = {
     "core_interests": "主要兴趣，用于兴趣匹配；一行一条，留空表示未记录。",
     "other_interests": "次要兴趣，用于补充匹配。",
@@ -189,93 +188,130 @@ def price_display(price):
 def render_gift_card(item, result, rank=None):
     gift_id = item["id"]
     gift = item["gift"]
-    title = f"{RANK_EMOJIS[rank]} {gift}（{gift_id}）" if rank is not None else f"{gift}（{gift_id}）"
+    title = (
+        f"第 {rank + 1} 名｜{gift}（{gift_id}）" if rank is not None
+        else f"{gift}（{gift_id}）"
+    )
     with st.container(border=True):
         st.subheader(title)
-
         columns = st.columns(3)
         columns[0].metric("综合推荐评分", f"{item['total']:g}/100")
         columns[1].metric("核心分（兴趣匹配）", item["core_score"])
         columns[2].metric("预估价格", price_display(item["price"]))
 
         st.markdown(f"**推荐理由**：{result['reasons'].get(gift_id, '（模型未提供理由）')}")
-        evidence_record = (result.get("evidence_status") or {}).get(gift_id)
-        if evidence_record:
-            with st.expander("维度依据（编号 + 原文）"):
-                for dim, detail in evidence_record["dimensions"].items():
-                    st.markdown(
-                        f"- **{dim}（{detail['score']}）**："
-                        f"画像 `{detail['profile_evidence'] or '无'}` ｜ "
-                        f"商品 `{detail['gift_evidence'] or '无'}`"
-                    )
-                st.caption("编号与原文匹配只证明引用存在，无法识别否定语义（如“不喜欢打游戏”），请人工核对理由是否合理。")
-        st.caption("计算推导（价格来自资料库，AI 只打分）；核心分=兴趣匹配原始分，不随送礼目标权重变化。")
-        st.code(item["formula"], language=None)
+
+        with st.expander("查看维度得分与依据"):
+            evidence_record = (result.get("evidence_status") or {}).get(gift_id)
+            if evidence_record:
+                st.dataframe(
+                    [
+                        {
+                            "维度": dimension,
+                            "分数": detail["score"],
+                            "画像依据": detail["profile_evidence"] or "无",
+                            "商品依据": detail["gift_evidence"] or "无",
+                        }
+                        for dimension, detail in evidence_record["dimensions"].items()
+                    ],
+                    width="stretch",
+                    hide_index=True,
+                )
+                st.caption(
+                    "编号与原文匹配无法识别否定语义，请人工核对理由是否合理。"
+                )
+            st.markdown(f"**计算推导**：`{item['formula']}`")
+            st.caption(
+                "价格来自资料库，AI 只打分；核心分=兴趣匹配原始分，不随送礼目标权重变化。"
+            )
+
+
+def render_price_unknown_card(item, result):
+    with st.expander(f"{item['gift']}（{item['id']}）｜价格待确认", expanded=False):
+        columns = st.columns(2)
+        columns[0].metric("综合推荐评分", f"{item['total']:g}/100")
+        columns[1].metric("核心分（兴趣匹配）", item["core_score"])
+        st.markdown(
+            f"**推荐理由**：{result['reasons'].get(item['id'], '（模型未提供理由）')}"
+        )
 
 
 def render_warnings(result):
-    warning_count = 0
+    """按分组展示异常与警告，默认收起，避免大段警告堆叠。"""
+    name_by_id = result.get("name_by_id", {})
+    taboo_unknown = set(result.get("taboo_unknown_ids") or [])
+    reasons = result.get("interception_reasons", {})
 
-    if result.get("priority_note"):
-        st.info(result["priority_note"])
-
-    price_details = result.get("price_warning_details") or [
+    intercepted = [
+        f"礼物【{name_by_id.get(gift_id, gift_id)}（{gift_id}）】："
+        f"{reasons.get(gift_id, '具体原因缺失，请重新评估')}"
+        for gift_id in result["removed"]
+        if gift_id not in taboo_unknown
+    ]
+    taboo_pending = [
+        f"礼物【{name_by_id.get(gift_id, gift_id)}（{gift_id}）】："
+        f"{reasons.get(gift_id, '资料不足')}；补齐材质/成分后可重新评估"
+        for gift_id in result["removed"]
+        if gift_id in taboo_unknown
+    ]
+    price_lines = result.get("price_warning_details") or [
         f"礼物【{gift}】价格待确认，未进行预算拦截。"
         for gift in result["price_warnings"]
     ]
-    for detail in price_details:
-        st.warning(detail)
-        warning_count += 1
-
-    name_by_id = result.get("name_by_id", {})
-    for gift_id in result["removed"]:
-        reason = result.get("interception_reasons", {}).get(gift_id)
-        if reason:
-            st.warning(f"礼物【{name_by_id.get(gift_id, gift_id)}（{gift_id}）】：{reason}")
-            warning_count += 1
-
+    info_lines = []
     for record in result.get("info_insufficient", []):
         known_text = "、".join(
             f"{dim} {score}" for dim, score in record["known_scores"].items()
         ) or "无"
-        st.warning(
-            f"信息不足：礼物【{record['name']}（{record['id']}）】缺少维度"
-            f"【{'、'.join(record['unknown_dimensions'])}】的评分，暂不参与排名。"
-            f"已知维度：{known_text}。请补充画像后重新评估。"
+        info_lines.append(
+            f"礼物【{record['name']}（{record['id']}）】缺少维度"
+            f"【{'、'.join(record['unknown_dimensions'])}】评分；已知维度：{known_text}。"
+            f"请补充画像后重新评估。"
         )
-        warning_count += 1
-
+    evidence_lines = []
     for record in result.get("evidence_unverified", []):
         failed = "、".join(
             f"{dim}（{detail['status']}）"
             for dim, detail in record["dimensions"].items()
             if detail["status"] != "通过"
         )
-        st.warning(
-            f"证据待核对：礼物【{record['name']}（{record['id']}）】，{failed}。"
-            f"暂不参与排名，请人工核对或补评。"
+        evidence_lines.append(
+            f"礼物【{record['name']}（{record['id']}）】：{failed}；请人工核对或补评。"
         )
-        warning_count += 1
-
+    score_lines = []
     for gift, dimension, reason in result["score_warnings"]:
         dimension_text = f"维度【{dimension}】" if dimension != "整件" else "整件"
-        st.warning(
-            f"评分无效：礼物【{gift}】{dimension_text}，{reason}。"
-            f"不补分，不参与排名。"
+        score_lines.append(
+            f"礼物【{gift}】{dimension_text}：{reason}（不补分，不参与排名）。"
         )
-        warning_count += 1
-
-    if result.get("invalid_scoring"):
-        st.info("存在评分无效的礼物：可重新点击评估，或人工核对评分数据；程序不会自动补分。")
-    if result.get("evidence_unverified"):
-        st.info("证据待核对不等于推荐无效，但程序不会把它当作已验证高分；请人工核对理由是否合理。")
-
+    for record in result.get("invalid_scoring", []):
+        score_lines.append(
+            f"礼物【{record['name']}（{record['id']}）】："
+            + "；".join(record["reasons"])
+            + "（整件不参与排名）"
+        )
     for gift, reason in result["reason_warnings"]:
-        st.warning(f"推荐理由警告：礼物【{gift}】，{reason}。")
-        warning_count += 1
+        score_lines.append(f"礼物【{gift}】推荐理由：{reason}")
 
-    if warning_count == 0:
+    groups = [
+        ("拦截", intercepted),
+        ("价格待确认", price_lines),
+        ("信息不足", info_lines),
+        ("评分无效", score_lines),
+        ("证据待核对", evidence_lines),
+        ("禁忌待确认", taboo_pending),
+    ]
+    total = sum(len(lines) for _, lines in groups)
+    st.markdown(f"**异常与警告（{total} 条）**")
+    if total == 0:
         st.success("未发现异常或警告。")
+        return
+    for label, lines in groups:
+        if not lines:
+            continue
+        with st.expander(f"{label}（{len(lines)} 条）", expanded=False):
+            for line in lines:
+                st.markdown(f"- {line}")
 
 
 def build_detail_rows(result):
@@ -371,7 +407,7 @@ def build_detail_rows(result):
     return rows
 
 
-st.title("🎁 礼物挑选助手")
+st.title("礼物挑选助手")
 st.caption("先生成结构化画像并人工确认，再从资料库选择礼物开始评估。")
 
 if CATALOG_ERROR:
@@ -427,7 +463,7 @@ if st.button("解析需求", type="primary"):
             priority_profile, _ = rubric.resolve_profile(context["priority"])
             st.session_state.gc_priority = priority_profile
             st.session_state.gc_taboos = "，".join(context["taboos"])
-            st.success("解析成功，请人工校对画像与礼物选择。")
+            st.caption("解析成功，请核对下方画像与礼物选择。")
 
 if st.session_state.parse_succeeded:
     st.header("2. 人工校对")
@@ -436,7 +472,7 @@ if st.session_state.parse_succeeded:
     parsed_context = (st.session_state.extracted_data or {}).get("gift_context") or {}
     _, priority_note = rubric.resolve_profile(parsed_context.get("priority", ""))
     if priority_note:
-        st.info(priority_note.replace("未填写送礼目标", "送礼目标未填写"))
+        st.caption(priority_note.replace("未填写送礼目标", "送礼目标未填写"))
 
     if st.session_state.parse_notes:
         with st.expander("模型返回的字段异常说明", expanded=True):
@@ -444,18 +480,22 @@ if st.session_state.parse_succeeded:
                 st.warning(note)
 
     supplement_hints = collect_supplement_hints()
+    top_hint_labels = {label for label, _ in supplement_hints}
     if supplement_hints:
         st.info(
-            "💡 建议补充（不填也能评估，但相关维度可能信息不足）：\n\n"
-            + "\n".join(f"- {question}（对应：{label}）" for label, question in supplement_hints)
+            "建议补充："
+            + "；".join(
+                f"{question}（对应：{label}）" for label, question in supplement_hints
+            )
         )
 
     st.subheader("礼物清单（来自资料库）")
     extracted_data = st.session_state.extracted_data or {}
     if extracted_data.get("raw_gifts"):
         st.caption(f"解析得到的候选礼物：{extracted_data['raw_gifts']}")
+    match_notes = []
     if st.session_state.ambiguous_gifts:
-        st.warning(
+        match_notes.append(
             "简称匹配到多件礼物，请手动选择："
             + "；".join(
                 f"{query}（匹配：{'、'.join(names)}）"
@@ -463,10 +503,12 @@ if st.session_state.parse_succeeded:
             )
         )
     if st.session_state.unmatched_gifts:
-        st.warning(
+        match_notes.append(
             "以下候选未精确匹配到资料库，未自动选中，请手动选择对应礼物："
             + "、".join(st.session_state.unmatched_gifts)
         )
+    if match_notes:
+        st.warning("；".join(match_notes))
 
     st.multiselect(
         "选择礼物（至少 2 件）",
@@ -496,58 +538,81 @@ if st.session_state.parse_succeeded:
         )
 
     st.subheader("人物画像")
-    for field, label in profile_core.PROFILE_FIELDS.items():
-        st.text_area(
-            label,
-            key=f"pi_{field}",
-            height=80,
-            on_change=invalidate_recommendations,
-            help=PROFILE_HELP[field],
-        )
-        if field in SUPPLEMENT_QUESTIONS and is_profile_field_empty(field):
-            st.caption(f"建议补充：{SUPPLEMENT_QUESTIONS[field]}")
+    profile_items = list(profile_core.PROFILE_FIELDS.items())
+    for start in range(0, len(profile_items), 2):
+        columns = st.columns(2)
+        for column, (field, label) in zip(columns, profile_items[start:start + 2]):
+            with column:
+                st.text_area(
+                    label,
+                    key=f"pi_{field}",
+                    height=68,
+                    on_change=invalidate_recommendations,
+                    help=PROFILE_HELP[field],
+                )
+                if (
+                    field in SUPPLEMENT_QUESTIONS
+                    and is_profile_field_empty(field)
+                    and label not in top_hint_labels
+                ):
+                    st.caption(f"建议补充：{SUPPLEMENT_QUESTIONS[field]}")
 
     st.subheader("送礼条件")
-    st.text_input("关系", key="gc_relationship", on_change=invalidate_recommendations)
-    if not str(st.session_state.get("gc_relationship", "") or "").strip():
-        st.caption("建议补充：对方和你的关系？")
-    st.text_input("场合", key="gc_occasion", on_change=invalidate_recommendations)
-    if not str(st.session_state.get("gc_occasion", "") or "").strip():
-        st.caption("建议补充：这次是什么场合？")
-    st.number_input(
-        "预算上限（元）",
-        key="gc_budget_max",
-        min_value=0,
-        step=10,
-        on_change=invalidate_recommendations,
-        help="0 表示未设置预算上限；设置后按该上限拦截超预算礼物。",
-    )
-    st.selectbox(
-        "送礼目标",
-        options=list(rubric.WEIGHT_PROFILES.keys()),
-        key="gc_priority",
-        on_change=invalidate_recommendations,
-        help="由程序按目标选择权重，AI 不参与心算。",
-    )
-    active_profile, _ = rubric.resolve_profile(st.session_state.gc_priority)
-    active_weights = rubric.WEIGHT_PROFILES[active_profile]
-    st.caption(
-        f"当前权重（{active_profile}）："
-        + " / ".join(f"{name} {weight}" for name, weight in active_weights.items())
-        + "（合计 100）"
-    )
-    st.text_input(
-        "明确禁忌",
-        key="gc_taboos",
-        on_change=invalidate_recommendations,
-        help="逗号分隔；留空表示尚未确认禁忌，不代表没有禁忌。",
-    )
+    row1 = st.columns(3)
+    with row1[0]:
+        st.text_input("关系", key="gc_relationship", on_change=invalidate_recommendations)
+        if (
+            not str(st.session_state.get("gc_relationship", "") or "").strip()
+            and "关系" not in top_hint_labels
+        ):
+            st.caption("建议补充：对方和你的关系？")
+    with row1[1]:
+        st.text_input("场合", key="gc_occasion", on_change=invalidate_recommendations)
+        if (
+            not str(st.session_state.get("gc_occasion", "") or "").strip()
+            and "场合" not in top_hint_labels
+        ):
+            st.caption("建议补充：这次是什么场合？")
+    with row1[2]:
+        st.text_input(
+            "明确禁忌",
+            key="gc_taboos",
+            on_change=invalidate_recommendations,
+            help="逗号分隔；留空表示尚未确认禁忌，不代表没有禁忌。",
+        )
+
+    row2 = st.columns(2)
+    with row2[0]:
+        st.number_input(
+            "预算上限（元）",
+            key="gc_budget_max",
+            min_value=0,
+            step=10,
+            on_change=invalidate_recommendations,
+            help="0 表示未设置预算上限；设置后按该上限拦截超预算礼物。",
+        )
+    with row2[1]:
+        st.selectbox(
+            "送礼目标",
+            options=list(rubric.WEIGHT_PROFILES.keys()),
+            key="gc_priority",
+            on_change=invalidate_recommendations,
+            help="由程序按目标选择权重，AI 不参与心算。",
+        )
+        active_profile, _ = rubric.resolve_profile(st.session_state.gc_priority)
+        active_weights = rubric.WEIGHT_PROFILES[active_profile]
+        st.caption(
+            f"当前权重（{active_profile}）："
+            + " / ".join(f"{name} {weight}" for name, weight in active_weights.items())
+            + "（合计 100）"
+        )
+
     overlap = sorted(
         set(profile_core.split_list_text(st.session_state.gc_taboos))
         & set(profile_core.split_list_text(st.session_state.pi_dislikes))
     )
     if overlap:
-        st.info(
+        st.caption(
             "以下内容同时出现在“一般不喜欢”和“明确禁忌”："
             + "、".join(overlap)
             + "。当前按“明确禁忌”硬拦截，请确认是否要这样处理。"
@@ -576,15 +641,17 @@ if st.session_state.parse_succeeded:
                 profile_payload,
                 context_payload,
             )
-            with st.spinner("正在评估、校验并排序……"):
+            with st.spinner("正在评估、校验证据并排序，请稍候……"):
                 raw_llm_data = evaluator.evaluate_gifts(current_data)
                 ranking_result = engine.process_ranking(current_data, raw_llm_data)
         except Exception as exc:
-            st.error(f"评估失败：{exc}")
+            st.error(
+                f"未能完成评估：{exc}；已保留你的输入，可重新点击“开始评估打分”。"
+            )
         else:
             st.session_state.extracted_data = current_data
             st.session_state.ranking_result = ranking_result
-            st.success("评估完成。")
+            st.caption("评估完成。")
 
 result = st.session_state.ranking_result
 if result is not None and not st.session_state.conditions_modified:
@@ -594,9 +661,9 @@ if result is not None and not st.session_state.conditions_modified:
     render_warnings(result)
 
     top_tab, detail_tab, blocked_tab = st.tabs([
-        "🏆 Top 3 推荐",
-        "📋 完整明细表",
-        "⛔ 被拦截列表",
+        "Top 推荐",
+        "完整明细表",
+        "被拦截与待确认",
     ])
 
     with top_tab:
@@ -632,17 +699,18 @@ if result is not None and not st.session_state.conditions_modified:
             st.info("暂无价格明确且通过预算、禁忌筛选的礼物。")
 
         if result["price_unknown_recommendations"]:
-            st.subheader("⚠️ 待确认价格推荐 (不参与正式排名)")
+            st.subheader("待确认价格推荐（不参与正式排名）")
             st.caption("资料库缺少可靠价格，以下仅展示得分与理由，请人工核实。")
             for item in result["price_unknown_recommendations"]:
-                render_gift_card(item, result)
+                render_price_unknown_card(item, result)
 
         if result.get("info_insufficient"):
-            st.subheader("⚠️ 信息不足（暂不评分，未参与排名）")
+            st.subheader("信息不足（暂不评分，未参与排名）")
             st.caption("未知不等于 0：以下仅展示已确认维度的分析，请补充画像后重新评估。")
             for record in result["info_insufficient"]:
-                with st.container(border=True):
-                    st.subheader(f"{record['name']}（{record['id']}）")
+                with st.expander(
+                    f"{record['name']}（{record['id']}）｜信息不足", expanded=False
+                ):
                     st.markdown(
                         f"**未评分维度**：{'、'.join(record['unknown_dimensions'])}"
                     )
@@ -660,14 +728,15 @@ if result is not None and not st.session_state.conditions_modified:
                         )
 
         if result.get("evidence_unverified"):
-            st.subheader("⚠️ 证据待核对（未参与排名）")
+            st.subheader("证据待核对（未参与排名）")
             st.caption(
                 "编号与原文匹配只证明引用存在，无法识别否定语义（如“不喜欢打游戏”），"
                 "请人工核对理由是否合理；必要时补评。"
             )
             for record in result["evidence_unverified"]:
-                with st.container(border=True):
-                    st.subheader(f"{record['name']}（{record['id']}）")
+                with st.expander(
+                    f"{record['name']}（{record['id']}）｜证据待核对", expanded=False
+                ):
                     for dim, detail in record["dimensions"].items():
                         st.markdown(
                             f"- **{dim}（{detail['score']}）**：{detail['status']} ｜ "
@@ -679,26 +748,50 @@ if result is not None and not st.session_state.conditions_modified:
         st.dataframe(build_detail_rows(result), width="stretch", hide_index=True)
 
     with blocked_tab:
-        if result["removed"]:
-            blocked_rows = []
-            for gift_id in result["removed"]:
-                status = result["status_map"].get(gift_id, "unknown")
-                reason = result.get("interception_reasons", {}).get(
-                    gift_id, "具体原因缺失，请重新评估"
-                )
-                if status == "taboo_unknown":
-                    reason += "；补齐材质/成分后可重新评估"
-                blocked_rows.append({
-                    "ID": gift_id,
-                    "礼物名称": result.get("name_by_id", {}).get(gift_id, gift_id),
-                    "状态": STATUS_LABELS.get(status, status),
-                    "拦截原因": reason,
-                    "预估价格": price_display(result["prices"].get(gift_id)),
-                    "模型理由": result["reasons"].get(gift_id, "（模型未提供理由）"),
-                })
-            st.dataframe(blocked_rows, width="stretch", hide_index=True)
+        intercepted_ids = [
+            gift_id for gift_id in result["removed"]
+            if result["status_map"].get(gift_id) != "taboo_unknown"
+        ]
+        pending_ids = [
+            gift_id for gift_id in result["removed"]
+            if result["status_map"].get(gift_id) == "taboo_unknown"
+        ]
+
+        def blocked_row(gift_id):
+            status = result["status_map"].get(gift_id, "unknown")
+            reason = result.get("interception_reasons", {}).get(
+                gift_id, "具体原因缺失，请重新评估"
+            )
+            if status == "taboo_unknown":
+                reason += "；补齐材质/成分后可重新评估"
+            return {
+                "ID": gift_id,
+                "礼物名称": result.get("name_by_id", {}).get(gift_id, gift_id),
+                "状态": STATUS_LABELS.get(status, status),
+                "拦截原因": reason,
+                "预估价格": price_display(result["prices"].get(gift_id)),
+                "模型理由": result["reasons"].get(gift_id, "（模型未提供理由）"),
+            }
+
+        st.subheader("已拦截")
+        if intercepted_ids:
+            st.dataframe(
+                [blocked_row(gift_id) for gift_id in intercepted_ids],
+                width="stretch",
+                hide_index=True,
+            )
         else:
-            st.info("没有被预算或禁忌拦截的礼物。")
+            st.caption("没有被预算或禁忌拦截的礼物。")
+
+        st.subheader("禁忌待确认")
+        if pending_ids:
+            st.dataframe(
+                [blocked_row(gift_id) for gift_id in pending_ids],
+                width="stretch",
+                hide_index=True,
+            )
+        else:
+            st.caption("没有需要人工确认的禁忌项。")
 
     st.download_button(
         "下载 Markdown 报告",
