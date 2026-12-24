@@ -65,12 +65,19 @@ st.session_state.setdefault("conditions_modified", False)
 st.session_state.setdefault("parse_notes", [])
 st.session_state.setdefault("unmatched_gifts", [])
 st.session_state.setdefault("ambiguous_gifts", {})
+st.session_state.setdefault("review_expanded", True)
 
 
 def invalidate_recommendations():
     """人工条件发生变化时，立即作废旧推荐结果。"""
     st.session_state.ranking_result = None
     st.session_state.conditions_modified = True
+    st.session_state.review_expanded = True
+
+
+def toggle_review():
+    """展开/收起人工校对区（仅界面状态）。"""
+    st.session_state.review_expanded = not st.session_state.review_expanded
 
 
 def format_gift_option(gift_id):
@@ -410,6 +417,39 @@ def build_detail_rows(result):
 st.title("礼物挑选助手")
 st.caption("先生成结构化画像并人工确认，再从资料库选择礼物开始评估。")
 
+# 步骤条占位符放在顶部，解析/评估完成后再填充，保证当前步骤即时高亮
+step_placeholder = st.empty()
+
+
+def render_stepbar():
+    current_step = 3 if (
+        st.session_state.ranking_result is not None
+        and not st.session_state.conditions_modified
+    ) else (2 if st.session_state.parse_succeeded else 1)
+    step_defs = [
+        (1, "1 输入与解析"),
+        (2, "2 人工校对"),
+        (3, "3 评估与展示"),
+    ]
+    steps_html = "".join(
+        f'<span class="step{" current" if number == current_step else ""}">{label}</span>'
+        + ('<span class="arrow">→</span>' if number != 3 else "")
+        for number, label in step_defs
+    )
+    step_placeholder.markdown(
+        """
+        <style>
+        .stepbar { display: flex; align-items: center; gap: 6px; margin: 4px 0 14px; flex-wrap: wrap; }
+        .stepbar .step { padding: 5px 12px; border: 1px solid #d9d9d9; border-radius: 6px;
+                         color: #6b6b6b; font-size: 0.9rem; }
+        .stepbar .step.current { background: #eef5ff; border-color: #4a90e2; border-left: 4px solid #4a90e2;
+                                 color: #1c4e8a; font-weight: 600; }
+        .stepbar .arrow { color: #9a9a9a; font-size: 0.85rem; }
+        </style>
+        <div class="stepbar">""" + steps_html + "</div>",
+        unsafe_allow_html=True,
+    )
+
 if CATALOG_ERROR:
     st.error(CATALOG_ERROR)
 
@@ -463,160 +503,177 @@ if st.button("解析需求", type="primary"):
             priority_profile, _ = rubric.resolve_profile(context["priority"])
             st.session_state.gc_priority = priority_profile
             st.session_state.gc_taboos = "，".join(context["taboos"])
+            st.session_state.review_expanded = True
             st.caption("解析成功，请核对下方画像与礼物选择。")
+
+render_stepbar()
 
 if st.session_state.parse_succeeded:
     st.header("2. 人工校对")
     st.caption("空数组表示“目前未记录”，不代表已确认没有；任一项修改后都需要重新评估。")
 
-    parsed_context = (st.session_state.extracted_data or {}).get("gift_context") or {}
-    _, priority_note = rubric.resolve_profile(parsed_context.get("priority", ""))
-    if priority_note:
-        st.caption(priority_note.replace("未填写送礼目标", "送礼目标未填写"))
-
-    if st.session_state.parse_notes:
-        with st.expander("模型返回的字段异常说明", expanded=True):
-            for note in st.session_state.parse_notes:
-                st.warning(note)
-
-    supplement_hints = collect_supplement_hints()
-    top_hint_labels = {label for label, _ in supplement_hints}
-    if supplement_hints:
-        st.info(
-            "建议补充："
-            + "；".join(
-                f"{question}（对应：{label}）" for label, question in supplement_hints
-            )
-        )
-
-    st.subheader("礼物清单（来自资料库）")
-    extracted_data = st.session_state.extracted_data or {}
-    if extracted_data.get("raw_gifts"):
-        st.caption(f"解析得到的候选礼物：{extracted_data['raw_gifts']}")
-    match_notes = []
-    if st.session_state.ambiguous_gifts:
-        match_notes.append(
-            "简称匹配到多件礼物，请手动选择："
-            + "；".join(
-                f"{query}（匹配：{'、'.join(names)}）"
-                for query, names in st.session_state.ambiguous_gifts.items()
-            )
-        )
-    if st.session_state.unmatched_gifts:
-        match_notes.append(
-            "以下候选未精确匹配到资料库，未自动选中，请手动选择对应礼物："
-            + "、".join(st.session_state.unmatched_gifts)
-        )
-    if match_notes:
-        st.warning("；".join(match_notes))
-
-    st.multiselect(
-        "选择礼物（至少 2 件）",
-        options=[item["id"] for item in CATALOG],
-        format_func=format_gift_option,
-        key="gift_ids_input",
-        on_change=invalidate_recommendations,
-        help="只能从资料库选择；价格与 ID 均以资料库为准。",
+    st.button(
+        "收起校对区" if st.session_state.review_expanded else "展开校对区",
+        on_click=toggle_review,
+        type="secondary",
     )
-
-    selected_ids = st.session_state.gift_ids_input or []
-    selected_items = [CATALOG_BY_ID[gid] for gid in selected_ids if gid in CATALOG_BY_ID]
-    if selected_items:
-        st.dataframe(
-            [
-                {
-                    "ID": item["id"],
-                    "名称": item["name"],
-                    "价格": price_display(item["price"]),
-                    "类别": item["category"],
-                    "来源": item["source"],
-                }
-                for item in selected_items
-            ],
-            width="stretch",
-            hide_index=True,
+    if not st.session_state.review_expanded:
+        # 仅视觉隐藏，控件仍保留在页面中，避免收起后丢失人工修改值
+        st.markdown(
+            "<style>.st-key-review_panel { display: none; }</style>",
+            unsafe_allow_html=True,
         )
+        st.caption("校对区已收起。点击“展开校对区”可修改画像、礼物选择或送礼条件。")
 
-    st.subheader("人物画像")
-    profile_items = list(profile_core.PROFILE_FIELDS.items())
-    for start in range(0, len(profile_items), 2):
-        columns = st.columns(2)
-        for column, (field, label) in zip(columns, profile_items[start:start + 2]):
-            with column:
-                st.text_area(
-                    label,
-                    key=f"pi_{field}",
-                    height=68,
-                    on_change=invalidate_recommendations,
-                    help=PROFILE_HELP[field],
+    with st.container(key="review_panel"):
+        parsed_context = (st.session_state.extracted_data or {}).get("gift_context") or {}
+        _, priority_note = rubric.resolve_profile(parsed_context.get("priority", ""))
+        if priority_note:
+            st.caption(priority_note.replace("未填写送礼目标", "送礼目标未填写"))
+
+        if st.session_state.parse_notes:
+            with st.expander("模型返回的字段异常说明", expanded=True):
+                for note in st.session_state.parse_notes:
+                    st.warning(note)
+
+        supplement_hints = collect_supplement_hints()
+        top_hint_labels = {label for label, _ in supplement_hints}
+        if supplement_hints:
+            st.info(
+                "建议补充："
+                + "；".join(
+                    f"{question}（对应：{label}）" for label, question in supplement_hints
                 )
-                if (
-                    field in SUPPLEMENT_QUESTIONS
-                    and is_profile_field_empty(field)
-                    and label not in top_hint_labels
-                ):
-                    st.caption(f"建议补充：{SUPPLEMENT_QUESTIONS[field]}")
+            )
 
-    st.subheader("送礼条件")
-    row1 = st.columns(3)
-    with row1[0]:
-        st.text_input("关系", key="gc_relationship", on_change=invalidate_recommendations)
-        if (
-            not str(st.session_state.get("gc_relationship", "") or "").strip()
-            and "关系" not in top_hint_labels
-        ):
-            st.caption("建议补充：对方和你的关系？")
-    with row1[1]:
-        st.text_input("场合", key="gc_occasion", on_change=invalidate_recommendations)
-        if (
-            not str(st.session_state.get("gc_occasion", "") or "").strip()
-            and "场合" not in top_hint_labels
-        ):
-            st.caption("建议补充：这次是什么场合？")
-    with row1[2]:
-        st.text_input(
-            "明确禁忌",
-            key="gc_taboos",
-            on_change=invalidate_recommendations,
-            help="逗号分隔；留空表示尚未确认禁忌，不代表没有禁忌。",
-        )
+        st.subheader("礼物清单（来自资料库）")
+        extracted_data = st.session_state.extracted_data or {}
+        if extracted_data.get("raw_gifts"):
+            st.caption(f"解析得到的候选礼物：{extracted_data['raw_gifts']}")
+        match_notes = []
+        if st.session_state.ambiguous_gifts:
+            match_notes.append(
+                "简称匹配到多件礼物，请手动选择："
+                + "；".join(
+                    f"{query}（匹配：{'、'.join(names)}）"
+                    for query, names in st.session_state.ambiguous_gifts.items()
+                )
+            )
+        if st.session_state.unmatched_gifts:
+            match_notes.append(
+                "以下候选未精确匹配到资料库，未自动选中，请手动选择对应礼物："
+                + "、".join(st.session_state.unmatched_gifts)
+            )
+        if match_notes:
+            st.warning("；".join(match_notes))
 
-    row2 = st.columns(2)
-    with row2[0]:
-        st.number_input(
-            "预算上限（元）",
-            key="gc_budget_max",
-            min_value=0,
-            step=10,
+        st.multiselect(
+            "选择礼物（至少 2 件）",
+            options=[item["id"] for item in CATALOG],
+            format_func=format_gift_option,
+            key="gift_ids_input",
             on_change=invalidate_recommendations,
-            help="0 表示未设置预算上限；设置后按该上限拦截超预算礼物。",
-        )
-    with row2[1]:
-        st.selectbox(
-            "送礼目标",
-            options=list(rubric.WEIGHT_PROFILES.keys()),
-            key="gc_priority",
-            on_change=invalidate_recommendations,
-            help="由程序按目标选择权重，AI 不参与心算。",
-        )
-        active_profile, _ = rubric.resolve_profile(st.session_state.gc_priority)
-        active_weights = rubric.WEIGHT_PROFILES[active_profile]
-        st.caption(
-            f"当前权重（{active_profile}）："
-            + " / ".join(f"{name} {weight}" for name, weight in active_weights.items())
-            + "（合计 100）"
+            help="只能从资料库选择；价格与 ID 均以资料库为准。",
         )
 
-    overlap = sorted(
-        set(profile_core.split_list_text(st.session_state.gc_taboos))
-        & set(profile_core.split_list_text(st.session_state.pi_dislikes))
-    )
-    if overlap:
-        st.caption(
-            "以下内容同时出现在“一般不喜欢”和“明确禁忌”："
-            + "、".join(overlap)
-            + "。当前按“明确禁忌”硬拦截，请确认是否要这样处理。"
+        selected_ids = st.session_state.gift_ids_input or []
+        selected_items = [CATALOG_BY_ID[gid] for gid in selected_ids if gid in CATALOG_BY_ID]
+        if selected_items:
+            st.dataframe(
+                [
+                    {
+                        "ID": item["id"],
+                        "名称": item["name"],
+                        "价格": price_display(item["price"]),
+                        "类别": item["category"],
+                        "来源": item["source"],
+                    }
+                    for item in selected_items
+                ],
+                width="stretch",
+                hide_index=True,
+            )
+
+        st.subheader("人物画像")
+        profile_items = list(profile_core.PROFILE_FIELDS.items())
+        for start in range(0, len(profile_items), 2):
+            columns = st.columns(2)
+            for column, (field, label) in zip(columns, profile_items[start:start + 2]):
+                with column:
+                    st.text_area(
+                        label,
+                        key=f"pi_{field}",
+                        height=68,
+                        on_change=invalidate_recommendations,
+                        help=PROFILE_HELP[field],
+                    )
+                    if (
+                        field in SUPPLEMENT_QUESTIONS
+                        and is_profile_field_empty(field)
+                        and label not in top_hint_labels
+                    ):
+                        st.caption(f"建议补充：{SUPPLEMENT_QUESTIONS[field]}")
+
+        st.subheader("送礼条件")
+        row1 = st.columns(3)
+        with row1[0]:
+            st.text_input("关系", key="gc_relationship", on_change=invalidate_recommendations)
+            if (
+                not str(st.session_state.get("gc_relationship", "") or "").strip()
+                and "关系" not in top_hint_labels
+            ):
+                st.caption("建议补充：对方和你的关系？")
+        with row1[1]:
+            st.text_input("场合", key="gc_occasion", on_change=invalidate_recommendations)
+            if (
+                not str(st.session_state.get("gc_occasion", "") or "").strip()
+                and "场合" not in top_hint_labels
+            ):
+                st.caption("建议补充：这次是什么场合？")
+        with row1[2]:
+            st.text_input(
+                "明确禁忌",
+                key="gc_taboos",
+                on_change=invalidate_recommendations,
+                help="逗号分隔；留空表示尚未确认禁忌，不代表没有禁忌。",
+            )
+
+        row2 = st.columns(2)
+        with row2[0]:
+            st.number_input(
+                "预算上限（元）",
+                key="gc_budget_max",
+                min_value=0,
+                step=10,
+                on_change=invalidate_recommendations,
+                help="0 表示未设置预算上限；设置后按该上限拦截超预算礼物。",
+            )
+        with row2[1]:
+            st.selectbox(
+                "送礼目标",
+                options=list(rubric.WEIGHT_PROFILES.keys()),
+                key="gc_priority",
+                on_change=invalidate_recommendations,
+                help="由程序按目标选择权重，AI 不参与心算。",
+            )
+            active_profile, _ = rubric.resolve_profile(st.session_state.gc_priority)
+            active_weights = rubric.WEIGHT_PROFILES[active_profile]
+            st.caption(
+                f"当前权重（{active_profile}）："
+                + " / ".join(f"{name} {weight}" for name, weight in active_weights.items())
+                + "（合计 100）"
+            )
+
+        overlap = sorted(
+            set(profile_core.split_list_text(st.session_state.gc_taboos))
+            & set(profile_core.split_list_text(st.session_state.pi_dislikes))
         )
+        if overlap:
+            st.caption(
+                "以下内容同时出现在“一般不喜欢”和“明确禁忌”："
+                + "、".join(overlap)
+                + "。当前按“明确禁忌”硬拦截，请确认是否要这样处理。"
+            )
 
     if st.session_state.conditions_modified:
         st.warning("条件已修改，请重新点击开始评估")
@@ -651,11 +708,17 @@ if st.session_state.parse_succeeded:
         else:
             st.session_state.extracted_data = current_data
             st.session_state.ranking_result = ranking_result
-            st.caption("评估完成。")
+            st.session_state.review_expanded = False
+            # 结果生成后重跑一次，让校对区收起并让结果回到按钮下方
+            st.rerun()
+
+render_stepbar()
 
 result = st.session_state.ranking_result
 if result is not None and not st.session_state.conditions_modified:
     st.header("3. 评估与展示")
+    st.markdown("**评估结果（已生成）**")
+    st.divider()
 
     st.subheader("异常与警告")
     render_warnings(result)
@@ -688,15 +751,19 @@ if result is not None and not st.session_state.conditions_modified:
             elif result.get("no_ranked_reason") == "evidence_unverified":
                 st.warning(
                     "本次暂无可正式推荐的礼物：推荐依据待核对或补评。"
-                    "编号匹配不等于逻辑正确，请人工核对理由。"
+                    "编号匹配不等于逻辑正确，请人工核对理由；"
+                    "可展开校对区补充画像，或重新点击评估。"
                 )
             else:
                 st.warning(
                     "本次暂无可正式推荐的礼物：所有候选评分不完整或非法。"
-                    "程序不补分、不伪造排名；可重新点击评估，或人工核对评分数据。"
+                    "程序不补分、不伪造排名；可重新点击评估，或展开校对区核对条件。"
                 )
         else:
-            st.info("暂无价格明确且通过预算、禁忌筛选的礼物。")
+            st.info(
+                "暂无价格明确且通过预算、禁忌筛选的礼物。"
+                "可展开校对区调整预算或禁忌、更换礼物后重新评估。"
+            )
 
         if result["price_unknown_recommendations"]:
             st.subheader("待确认价格推荐（不参与正式排名）")
