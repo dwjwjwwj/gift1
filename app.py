@@ -30,6 +30,26 @@ PROFILE_HELP = {
     "unknown": "待确认信息，不让 AI 自行猜测。",
 }
 
+# T08：待补充问题（不自动填值，只做提示）
+SUPPLEMENT_FIELDS = ("core_interests", "current_needs", "owned_items", "daily_habits")
+SUPPLEMENT_QUESTIONS = {
+    "core_interests": "平时喜欢做什么？",
+    "current_needs": "现在有什么实际问题需要解决？",
+    "owned_items": "有没有已经拥有、不想再收的东西？",
+    "daily_habits": "平时有哪些固定场景或习惯？",
+}
+CONTEXT_SUPPLEMENT_QUESTIONS = {
+    "relationship": "对方和你的关系？",
+    "occasion": "这次是什么场合？",
+}
+# 维度 → 建议补充字段：键使用 rubric 的四维度名，避免残留旧维度名
+DIMENSION_FIELD_MAP = {
+    "兴趣匹配": ["核心兴趣", "其他兴趣"],
+    "当前需求匹配": ["当前需求", "已有物品"],
+    "日常实用性": ["日常习惯"],
+    "送礼场合匹配": ["关系", "场合"],
+}
+
 try:
     CATALOG = catalog.load_catalog()
     CATALOG_ERROR = ""
@@ -56,6 +76,35 @@ def invalidate_recommendations():
 def format_gift_option(gift_id):
     item = CATALOG_BY_ID.get(gift_id)
     return catalog.format_option(item) if item else gift_id
+
+
+def is_profile_field_empty(field):
+    values = profile_core.split_list_text(st.session_state.get(f"pi_{field}", ""))
+    return not values
+
+
+def collect_supplement_hints():
+    """按固定顺序收集空字段的补充建议，最多返回 2 条。"""
+    hints = []
+    for field in SUPPLEMENT_FIELDS:
+        if is_profile_field_empty(field):
+            label = profile_core.PROFILE_FIELDS[field]
+            hints.append((label, SUPPLEMENT_QUESTIONS[field]))
+    for field, question in CONTEXT_SUPPLEMENT_QUESTIONS.items():
+        if not str(st.session_state.get(f"gc_{field}", "") or "").strip():
+            label = profile_core.CONTEXT_FIELDS[field]
+            hints.append((label, question))
+    return hints[:2]
+
+
+def fields_for_dimensions(dimensions):
+    """把缺失维度映射为建议补充的画像/条件字段（去重保序）。"""
+    fields = []
+    for dimension in dimensions:
+        for label in DIMENSION_FIELD_MAP.get(dimension, []):
+            if label not in fields:
+                fields.append(label)
+    return fields
 
 
 def build_extracted_data(gift_ids, profile_data, gift_context):
@@ -384,6 +433,13 @@ if st.session_state.parse_succeeded:
             for note in st.session_state.parse_notes:
                 st.warning(note)
 
+    supplement_hints = collect_supplement_hints()
+    if supplement_hints:
+        st.info(
+            "💡 建议补充（不填也能评估，但相关维度可能信息不足）：\n\n"
+            + "\n".join(f"- {question}（对应：{label}）" for label, question in supplement_hints)
+        )
+
     st.subheader("礼物清单（来自资料库）")
     extracted_data = st.session_state.extracted_data or {}
     if extracted_data.get("raw_gifts"):
@@ -430,10 +486,16 @@ if st.session_state.parse_succeeded:
             on_change=invalidate_recommendations,
             help=PROFILE_HELP[field],
         )
+        if field in SUPPLEMENT_QUESTIONS and is_profile_field_empty(field):
+            st.caption(f"建议补充：{SUPPLEMENT_QUESTIONS[field]}")
 
     st.subheader("送礼条件")
     st.text_input("关系", key="gc_relationship", on_change=invalidate_recommendations)
+    if not str(st.session_state.get("gc_relationship", "") or "").strip():
+        st.caption("建议补充：对方和你的关系？")
     st.text_input("场合", key="gc_occasion", on_change=invalidate_recommendations)
+    if not str(st.session_state.get("gc_occasion", "") or "").strip():
+        st.caption("建议补充：这次是什么场合？")
     st.number_input(
         "预算上限（元）",
         key="gc_budget_max",
@@ -525,9 +587,18 @@ if result is not None and not st.session_state.conditions_modified:
                 render_gift_card(item, result, rank)
         elif result.get("no_ranked_gifts"):
             if result.get("no_ranked_reason") == "info_insufficient":
+                unknown_dimensions = []
+                for record in result.get("info_insufficient", []):
+                    for dimension in record["unknown_dimensions"]:
+                        if dimension not in unknown_dimensions:
+                            unknown_dimensions.append(dimension)
+                suggested_fields = fields_for_dimensions(unknown_dimensions)
+                extra_hint = (
+                    f"建议优先补充：{'、'.join(suggested_fields)}。" if suggested_fields else ""
+                )
                 st.warning(
                     "本次暂无可正式推荐的礼物：关键信息不足，暂不评分。"
-                    "未知不等于 0 分，请补充画像后重新评估。"
+                    "未知不等于 0 分，请补充画像后重新评估。" + extra_hint
                 )
             elif result.get("no_ranked_reason") == "evidence_unverified":
                 st.warning(
@@ -563,6 +634,12 @@ if result is not None and not st.session_state.conditions_modified:
                             st.markdown(f"- {dim}：{score}")
                     else:
                         st.markdown("**已知维度得分**：无")
+                    suggested_fields = fields_for_dimensions(record["unknown_dimensions"])
+                    if suggested_fields:
+                        st.caption(
+                            f"可补充【{'】【'.join(suggested_fields)}】后重新评估"
+                            f"（对应维度：{'、'.join(record['unknown_dimensions'])}）。"
+                        )
 
         if result.get("evidence_unverified"):
             st.subheader("⚠️ 证据待核对（未参与排名）")
