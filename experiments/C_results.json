@@ -1,0 +1,119 @@
+{
+  "profile": {
+    "core_interests": [
+      "打游戏"
+    ],
+    "other_interests": [],
+    "daily_habits": [],
+    "current_needs": [
+      "希望升级键盘"
+    ],
+    "owned_items": [],
+    "dislikes": [],
+    "unknown": []
+  },
+  "gift_ids": [
+    "G001",
+    "G002",
+    "G003",
+    "G004",
+    "G005"
+  ],
+  "priority": "实用优先",
+  "temperature": 0.0,
+  "seed": 42,
+  "note": "5 次仅小规模观察，不能证明任意输入稳定。",
+  "runs": [
+    {
+      "run": 1,
+      "mode": "真实接口",
+      "top": [
+        {
+          "rank": 1,
+          "id": "G001",
+          "name": "机械键盘 A",
+          "total": 94.0,
+          "core": 100.0
+        },
+        {
+          "rank": 2,
+          "id": "G002",
+          "name": "电脑双肩包 B",
+          "total": 40.0,
+          "core": 40.0
+        },
+        {
+          "rank": 3,
+          "id": "G004",
+          "name": "动漫摆件 D",
+          "total": 24.0,
+          "core": 40.0
+        }
+      ],
+      "error": ""
+    },
+    {
+      "run": 2,
+      "mode": "真实接口",
+      "top": [
+        {
+          "rank": 1,
+          "id": "G001",
+          "name": "机械键盘 A",
+          "total": 94.0,
+          "core": 100.0
+        }
+      ],
+      "error": ""
+    },
+    {
+      "run": 3,
+      "mode": "真实接口",
+      "top": [
+        {
+          "rank": 1,
+          "id": "G001",
+          "name": "机械键盘 A",
+          "total": 94.0,
+          "core": 100.0
+        }
+      ],
+      "error": ""
+    },
+    {
+      "run": 4,
+      "mode": "真实接口",
+      "top": [
+        {
+          "rank": 1,
+          "id": "G001",
+          "name": "机械键盘 A",
+          "total": 94.0,
+          "core": 100.0
+        }
+      ],
+      "error": ""
+    },
+    {
+      "run": 5,
+      "mode": "真实接口",
+      "top": [
+        {
+          "rank": 1,
+          "id": "G001",
+          "name": "机械键盘 A",
+          "total": 94.0,
+          "core": 100.0
+        },
+        {
+          "rank": 2,
+          "id": "G002",
+          "name": "电脑双肩包 B",
+          "total": 32.0,
+          "core": 0.0
+        }
+      ],
+      "error": ""
+    }
+  ]
+}

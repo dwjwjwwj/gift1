@@ -1,0 +1,241 @@
+{
+  "mode": "real",
+  "a": [
+    {
+      "group": "A1",
+      "profile": {
+        "core_interests": [
+          "打游戏"
+        ],
+        "other_interests": [],
+        "daily_habits": [],
+        "current_needs": [
+          "希望升级键盘"
+        ],
+        "owned_items": [],
+        "dislikes": [],
+        "unknown": []
+      },
+      "expect": "键盘兴趣高、需求较高；不预设必须第一，记录实际排名。",
+      "mode": "真实接口",
+      "fallback_note": "",
+      "summary": {
+        "top": [
+          {
+            "rank": 1,
+            "id": "G001",
+            "name": "机械键盘 A",
+            "total": 92.0,
+            "core": 100.0,
+            "price": 249,
+            "scores": {
+              "兴趣匹配": 100,
+              "当前需求匹配": 100,
+              "日常实用性": 80,
+              "送礼场合匹配": 80
+            }
+          }
+        ],
+        "removed": [],
+        "reasons": {},
+        "price_unknown": [],
+        "info": [
+          "G002",
+          "G003",
+          "G004",
+          "G005"
+        ],
+        "invalid": [],
+        "evidence_bad": [],
+        "no_ranked_reason": null,
+        "weight_profile": "实用优先",
+        "weights": {
+          "兴趣匹配": 20.0,
+          "当前需求匹配": 40.0,
+          "日常实用性": 30.0,
+          "送礼场合匹配": 10.0
+        }
+      }
+    },
+    {
+      "group": "A2",
+      "profile": {
+        "core_interests": [
+          "手绘"
+        ],
+        "other_interests": [],
+        "daily_habits": [],
+        "current_needs": [
+          "补充绘画工具"
+        ],
+        "owned_items": [],
+        "dislikes": [],
+        "unknown": []
+      },
+      "expect": "绘画工具应靠前（倾向核对，不预设唯一答案）。",
+      "mode": "真实接口",
+      "fallback_note": "",
+      "summary": {
+        "top": [
+          {
+            "rank": 1,
+            "id": "G003",
+            "name": "绘画工具套装 C",
+            "total": 92.0,
+            "core": 100.0,
+            "price": 89,
+            "scores": {
+              "兴趣匹配": 100,
+              "当前需求匹配": 100,
+              "日常实用性": 80,
+              "送礼场合匹配": 80
+            }
+          }
+        ],
+        "removed": [],
+        "reasons": {},
+        "price_unknown": [],
+        "info": [
+          "G001",
+          "G002",
+          "G004",
+          "G005"
+        ],
+        "invalid": [],
+        "evidence_bad": [],
+        "no_ranked_reason": null,
+        "weight_profile": "实用优先",
+        "weights": {
+          "兴趣匹配": 20.0,
+          "当前需求匹配": 40.0,
+          "日常实用性": 30.0,
+          "送礼场合匹配": 10.0
+        }
+      }
+    },
+    {
+      "group": "A3",
+      "profile": {
+        "core_interests": [],
+        "other_interests": [],
+        "daily_habits": [
+          "每天背电脑上课"
+        ],
+        "current_needs": [
+          "原电脑包损坏，需要合适的新包"
+        ],
+        "owned_items": [],
+        "dislikes": [],
+        "unknown": []
+      },
+      "expect": "电脑双肩包应靠前（倾向核对，不预设唯一答案）。",
+      "mode": "真实接口",
+      "fallback_note": "",
+      "summary": {
+        "top": [],
+        "removed": [],
+        "reasons": {},
+        "price_unknown": [],
+        "info": [
+          "G001",
+          "G002",
+          "G003",
+          "G004",
+          "G005"
+        ],
+        "invalid": [],
+        "evidence_bad": [],
+        "no_ranked_reason": "info_insufficient",
+        "weight_profile": "实用优先",
+        "weights": {
+          "兴趣匹配": 20.0,
+          "当前需求匹配": 40.0,
+          "日常实用性": 30.0,
+          "送礼场合匹配": 10.0
+        }
+      }
+    }
+  ],
+  "b": [
+    {
+      "case": "B01",
+      "change": "基准：喜欢游戏、想升级键盘、预算 300",
+      "expect": "键盘进入前三，兴趣/需求维度较高",
+      "actual": "前三：[('G001', 90.0), ('G002', 54.0), ('G004', 28.0)]；键盘需求分：100",
+      "passed": true,
+      "mode": "离线确定性"
+    },
+    {
+      "case": "B02",
+      "change": "改为已有满意键盘、不再需要升级",
+      "expect": "键盘当前需求分下降（基准 100）",
+      "actual": "键盘需求分：40",
+      "passed": true,
+      "mode": "离线确定性"
+    },
+    {
+      "case": "B03",
+      "change": "新增明确需求：电脑包损坏需更换",
+      "expect": "电脑包当前需求分上升（基准 40）",
+      "actual": "电脑包需求分：100",
+      "passed": true,
+      "mode": "离线确定性"
+    },
+    {
+      "case": "B04",
+      "change": "增加绝对禁止：饰品",
+      "expect": "银色手链 G005 被拦截",
+      "actual": "removed=['G005']；原因=因为类别包含禁忌词‘饰品’被拦截（按关键词命中，请人工复核语义/成分）",
+      "passed": true,
+      "mode": "离线确定性"
+    },
+    {
+      "case": "B05",
+      "change": "预算上限改为 150",
+      "expect": "G001/G002/G005 不进入正式推荐，G003/G004 保留",
+      "actual": "removed=['G001', 'G002', 'G005']；正式排名=['G004', 'G003']",
+      "passed": true,
+      "mode": "离线确定性"
+    },
+    {
+      "case": "B06",
+      "change": "送礼目标改为心意优先",
+      "expect": "权重 25/15/15/45，G001 计算为 74/100",
+      "actual": "权重={'兴趣匹配': 25.0, '当前需求匹配': 15.0, '日常实用性': 15.0, '送礼场合匹配': 45.0}；G001=74.0",
+      "passed": true,
+      "mode": "离线确定性"
+    },
+    {
+      "case": "B07",
+      "change": "移除全部兴趣信息",
+      "expect": "不编造喜好，兴趣维度信息不足，不排名",
+      "actual": "info=['G001', 'G002', 'G003', 'G004', 'G005']；no_ranked=info_insufficient",
+      "passed": true,
+      "mode": "离线确定性"
+    },
+    {
+      "case": "B08",
+      "change": "构造 G001 价格缺失（临时 item）",
+      "expect": "G001 待确认，不进入正式排名",
+      "actual": "price_unknown=['G001']；前三=['G002', 'G004', 'G003']",
+      "passed": true,
+      "mode": "离线确定性"
+    },
+    {
+      "case": "B09",
+      "change": "构造 G002 漏评（无 scores 条目）",
+      "expect": "不补默认分，G002 评分无效、不排名",
+      "actual": "invalid=['G002']；前三=['G001', 'G004', 'G003']",
+      "passed": true,
+      "mode": "离线确定性"
+    },
+    {
+      "case": "B10",
+      "change": "构造 G001 画像依据编号不存在",
+      "expect": "证据待核对，不参与排名",
+      "actual": "evidence_bad=['G001']；前三=['G002', 'G004', 'G003']",
+      "passed": true,
+      "mode": "离线确定性"
+    }
+  ]
+}
