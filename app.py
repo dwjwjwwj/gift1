@@ -417,16 +417,19 @@ if st.button("解析需求", type="primary"):
             st.session_state.gc_relationship = context["relationship"]
             st.session_state.gc_occasion = context["occasion"]
             st.session_state.gc_budget_max = int(context["budget_max"] or 0)
-            priority_profile, priority_note = rubric.resolve_profile(context["priority"])
+            priority_profile, _ = rubric.resolve_profile(context["priority"])
             st.session_state.gc_priority = priority_profile
-            if priority_note:
-                st.session_state.parse_notes.append(priority_note)
             st.session_state.gc_taboos = "，".join(context["taboos"])
             st.success("解析成功，请人工校对画像与礼物选择。")
 
 if st.session_state.parse_succeeded:
     st.header("2. 人工校对")
     st.caption("空数组表示“目前未记录”，不代表已确认没有；任一项修改后都需要重新评估。")
+
+    parsed_context = (st.session_state.extracted_data or {}).get("gift_context") or {}
+    _, priority_note = rubric.resolve_profile(parsed_context.get("priority", ""))
+    if priority_note:
+        st.info(priority_note.replace("未填写送礼目标", "送礼目标未填写"))
 
     if st.session_state.parse_notes:
         with st.expander("模型返回的字段异常说明", expanded=True):
@@ -446,7 +449,7 @@ if st.session_state.parse_succeeded:
         st.caption(f"解析得到的候选礼物：{extracted_data['raw_gifts']}")
     if st.session_state.unmatched_gifts:
         st.warning(
-            "以下礼物不在资料库，已忽略（资料缺失）："
+            "以下候选未精确匹配到资料库，未自动选中，请手动选择对应礼物："
             + "、".join(st.session_state.unmatched_gifts)
         )
 
