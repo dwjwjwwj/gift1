@@ -65,6 +65,7 @@ st.session_state.setdefault("ranking_result", None)
 st.session_state.setdefault("conditions_modified", False)
 st.session_state.setdefault("parse_notes", [])
 st.session_state.setdefault("unmatched_gifts", [])
+st.session_state.setdefault("ambiguous_gifts", {})
 
 
 def invalidate_recommendations():
@@ -207,7 +208,7 @@ def render_gift_card(item, result, rank=None):
                         f"画像 `{detail['profile_evidence'] or '无'}` ｜ "
                         f"商品 `{detail['gift_evidence'] or '无'}`"
                     )
-                st.caption("编号与原文匹配只证明引用存在，不证明推荐逻辑正确，请人工核对。")
+                st.caption("编号与原文匹配只证明引用存在，无法识别否定语义（如“不喜欢打游戏”），请人工核对理由是否合理。")
         st.caption("计算推导（价格来自资料库，AI 只打分）；核心分=兴趣匹配原始分，不随送礼目标权重变化。")
         st.code(item["formula"], language=None)
 
@@ -354,6 +355,9 @@ def build_detail_rows(result):
     name_by_id = result.get("name_by_id", {})
     for gift_id in result["removed"]:
         status = result["status_map"].get(gift_id, "unknown")
+        remark = result.get("interception_reasons", {}).get(gift_id, "具体原因缺失，请重新评估")
+        if status == "taboo_unknown":
+            remark += "；补齐材质/成分后可重新评估"
         rows.append({
             "排名": "-",
             "ID": gift_id,
@@ -362,7 +366,7 @@ def build_detail_rows(result):
             "状态": STATUS_LABELS.get(status, status),
             "综合推荐评分": "-",
             "核心分（兴趣匹配）": "-",
-            "备注": result.get("interception_reasons", {}).get(gift_id, "具体原因缺失，请重新评估"),
+            "备注": remark,
         })
     return rows
 
@@ -401,9 +405,12 @@ if st.button("解析需求", type="primary"):
             st.session_state.parse_succeeded = True
             st.session_state.parse_notes = list(extracted.get("profile_notes", []))
 
-            matched_ids, unmatched = catalog.match_names_to_ids(extracted["gift_list"], CATALOG)
+            matched_ids, unmatched, ambiguous = catalog.match_names_to_ids(
+                extracted["gift_list"], CATALOG
+            )
             st.session_state.gift_ids_input = matched_ids
             st.session_state.unmatched_gifts = unmatched
+            st.session_state.ambiguous_gifts = ambiguous
 
             # T02：礼物清单改由资料库多选，旧自由文本 key 一并清理
             if "gifts_input" in st.session_state:
@@ -447,6 +454,14 @@ if st.session_state.parse_succeeded:
     extracted_data = st.session_state.extracted_data or {}
     if extracted_data.get("raw_gifts"):
         st.caption(f"解析得到的候选礼物：{extracted_data['raw_gifts']}")
+    if st.session_state.ambiguous_gifts:
+        st.warning(
+            "简称匹配到多件礼物，请手动选择："
+            + "；".join(
+                f"{query}（匹配：{'、'.join(names)}）"
+                for query, names in st.session_state.ambiguous_gifts.items()
+            )
+        )
     if st.session_state.unmatched_gifts:
         st.warning(
             "以下候选未精确匹配到资料库，未自动选中，请手动选择对应礼物："
@@ -646,7 +661,10 @@ if result is not None and not st.session_state.conditions_modified:
 
         if result.get("evidence_unverified"):
             st.subheader("⚠️ 证据待核对（未参与排名）")
-            st.caption("编号与原文匹配只证明引用存在，请人工核对理由是否合理；必要时补评。")
+            st.caption(
+                "编号与原文匹配只证明引用存在，无法识别否定语义（如“不喜欢打游戏”），"
+                "请人工核对理由是否合理；必要时补评。"
+            )
             for record in result["evidence_unverified"]:
                 with st.container(border=True):
                     st.subheader(f"{record['name']}（{record['id']}）")
@@ -665,13 +683,16 @@ if result is not None and not st.session_state.conditions_modified:
             blocked_rows = []
             for gift_id in result["removed"]:
                 status = result["status_map"].get(gift_id, "unknown")
+                reason = result.get("interception_reasons", {}).get(
+                    gift_id, "具体原因缺失，请重新评估"
+                )
+                if status == "taboo_unknown":
+                    reason += "；补齐材质/成分后可重新评估"
                 blocked_rows.append({
                     "ID": gift_id,
                     "礼物名称": result.get("name_by_id", {}).get(gift_id, gift_id),
                     "状态": STATUS_LABELS.get(status, status),
-                    "拦截原因": result.get("interception_reasons", {}).get(
-                        gift_id, "具体原因缺失，请重新评估"
-                    ),
+                    "拦截原因": reason,
                     "预估价格": price_display(result["prices"].get(gift_id)),
                     "模型理由": result["reasons"].get(gift_id, "（模型未提供理由）"),
                 })

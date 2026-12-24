@@ -265,7 +265,9 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
                 f"{'、'.join(labels)}包含禁忌词‘{taboo}’"
                 for taboo, labels in hits.items()
             ]
-            interception_reasons[gift_id] = "因为" + "；".join(parts) + "被拦截"
+            interception_reasons[gift_id] = (
+                "因为" + "；".join(parts) + "被拦截（按关键词命中，请人工复核语义/成分）"
+            )
             continue
 
         missing_materials = not (item.get("materials") or [])

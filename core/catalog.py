@@ -75,24 +75,52 @@ def load_catalog(path=None):
     return catalog
 
 
+def _normalize_name(text):
+    """去除全部空白并统一小写，用于简称匹配。"""
+    return "".join(str(text or "").split()).lower()
+
+
 def match_names_to_ids(names, catalog):
-    """按名称精确匹配资料库，返回 (匹配到的 ID 列表, 未匹配名称列表)。"""
+    """按名称匹配资料库，返回 (匹配 ID 列表, 未匹配名称列表, 歧义字典)。
+
+    - 先按去空白/忽略大小写后的完整名称精确匹配（同名多 ID 全部选中）；
+    - 再尝试唯一包含匹配（如“机械键盘”唯一命中“机械键盘 A”）；
+    - 命中多件视为歧义，不自动选中，交由用户手动选择。
+    """
     by_name = {}
     for item in catalog:
-        by_name.setdefault(item["name"], []).append(item["id"])
+        by_name.setdefault(_normalize_name(item["name"]), []).append(item)
 
     matched_ids = []
     unmatched_names = []
+    ambiguous = {}
+
     for name in names:
-        key = str(name).strip()
-        ids = by_name.get(key)
-        if ids:
-            for gift_id in ids:
-                if gift_id not in matched_ids:
-                    matched_ids.append(gift_id)
-        elif key:
-            unmatched_names.append(key)
-    return matched_ids, unmatched_names
+        key = _normalize_name(name)
+        if not key:
+            continue
+
+        if key in by_name:
+            for item in by_name[key]:
+                if item["id"] not in matched_ids:
+                    matched_ids.append(item["id"])
+            continue
+
+        candidates = [
+            item
+            for normalized, items in by_name.items()
+            if key in normalized
+            for item in items
+        ]
+        if len(candidates) == 1:
+            if candidates[0]["id"] not in matched_ids:
+                matched_ids.append(candidates[0]["id"])
+        elif len(candidates) > 1:
+            ambiguous[str(name).strip()] = [item["name"] for item in candidates]
+        else:
+            unmatched_names.append(str(name).strip())
+
+    return matched_ids, unmatched_names, ambiguous
 
 
 def get_items_by_ids(gift_ids, catalog):
