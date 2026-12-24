@@ -12,6 +12,7 @@ STATUS_LABELS = {
     "ok": "✅ 可推荐",
     "price_unknown": "⚠️ 价格待确认",
     "budget_exceed": "⚠️ 预算超支",
+    "taboo_unknown": "❓ 禁忌待确认",
     "taboo": "⛔ 禁忌拦截",
     "invalid_scoring": "⚠️ 评分无效",
     "info_insufficient": "⚠️ 信息不足",
@@ -461,6 +462,16 @@ if st.session_state.parse_succeeded:
         on_change=invalidate_recommendations,
         help="逗号分隔；留空表示尚未确认禁忌，不代表没有禁忌。",
     )
+    overlap = sorted(
+        set(profile_core.split_list_text(st.session_state.gc_taboos))
+        & set(profile_core.split_list_text(st.session_state.pi_dislikes))
+    )
+    if overlap:
+        st.info(
+            "以下内容同时出现在“一般不喜欢”和“明确禁忌”："
+            + "、".join(overlap)
+            + "。当前按“明确禁忌”硬拦截，请确认是否要这样处理。"
+        )
 
     if st.session_state.conditions_modified:
         st.warning("条件已修改，请重新点击开始评估")

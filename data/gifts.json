@@ -5,6 +5,7 @@
     "price": 249,
     "category": "数码",
     "features": ["有线", "机械轴"],
+    "materials": ["ABS 塑料", "金属轴体"],
     "scenes": ["游戏", "电脑操作"],
     "source": "模拟教学数据"
   },
@@ -14,6 +15,7 @@
     "price": 159,
     "category": "箱包",
     "features": ["可装 15.6 英寸电脑"],
+    "materials": ["尼龙面料", "聚酯纤维"],
     "scenes": ["上课", "通勤"],
     "source": "模拟教学数据"
   },
@@ -23,6 +25,7 @@
     "price": 89,
     "category": "文具",
     "features": ["素描笔", "画本"],
+    "materials": ["木浆纸", "石墨笔芯"],
     "scenes": ["手绘创作"],
     "source": "模拟教学数据"
   },
@@ -32,6 +35,7 @@
     "price": 129,
     "category": "摆件",
     "features": ["装饰", "收藏"],
+    "materials": ["PVC 塑料"],
     "scenes": ["动漫爱好"],
     "source": "模拟教学数据"
   },
@@ -41,6 +45,7 @@
     "price": 199,
     "category": "饰品",
     "features": ["简约款式"],
+    "materials": ["925 银"],
     "scenes": ["日常佩戴"],
     "source": "模拟教学数据"
   }

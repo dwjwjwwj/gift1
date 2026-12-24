@@ -1,8 +1,32 @@
 """纯 Python 礼物评估、拦截、排序与 Markdown 报告生成。"""
+import re
 from datetime import datetime
 
 from . import evidence, rubric
 from .profile import profile_to_report_line
+
+# T07：禁忌匹配字段与“成分/材质类”禁忌关键词
+TABOO_MATERIAL_HINTS = (
+    "香水", "香精", "香料", "酒精", "海鲜", "坚果", "花生", "牛奶", "乳制品",
+    "蛋", "麸质", "过敏", "成分", "材质", "皮革", "羊毛", "羽绒", "金属",
+    "镍", "食品", "零食", "饮料", "酒", "染料", "荧光剂",
+)
+_NEGATION_PATTERN = re.compile(r"(无|不含|没有|未含|零)(添加|使用|含)?$")
+
+
+def _taboo_field_hit(text, taboo):
+    """字段内判断命中；紧跟“无/不含/没有”等否定词时视为不含，不拦截。"""
+    normalized = str(text or "").strip().lower()
+    target = str(taboo or "").strip().lower()
+    if not normalized or not target or target not in normalized:
+        return False
+    index = normalized.find(target)
+    prefix = normalized[max(0, index - 6):index]
+    return not bool(_NEGATION_PATTERN.search(prefix))
+
+
+def _is_material_taboo(taboo):
+    return any(hint in taboo for hint in TABOO_MATERIAL_HINTS)
 
 
 def process_ranking(extracted_data, raw_llm_data) -> dict:
@@ -65,6 +89,7 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     prices = {}        # gift_id -> int 或 None("待确认")
     price_warnings = []  # 价格待确认的礼物名列表
     price_warning_details = []  # 展示层直接使用的完整价格警告
+    item_by_id = {item["id"]: item for item in gift_items}
 
     for item in gift_items:
         gift_id = item["id"]
@@ -206,20 +231,56 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     evidence_failed_ids = {record["id"] for record in evidence_unverified}
 
     # ========================================================================
-    # A. 一票否决（禁忌，按名称包含判断，T07 范围不变）
+    # A. 一票否决（T07：名称/类别/特点/材质匹配，支持“无/不含”否定写法）
+    #    资料缺材质且禁忌涉及成分/材质 → 禁忌待确认，不排名
     # ========================================================================
-    status_map = {}  # gift_id -> "ok" / "budget_exceed" / "taboo" / "price_unknown"
+    status_map = {}  # gift_id -> "ok" / "budget_exceed" / "taboo" / "taboo_unknown" / "price_unknown"
     removed = []
     interception_reasons = {}  # gift_id -> 具体拦截原因
+    taboo_unknown_ids = []
 
     for gift_id in gift_ids:
-        gift_name = gift_names[gift_id]
-        matched_taboos = [t for t in taboo_list if t in gift_name] if taboo_list else []
-        if matched_taboos:
+        item = item_by_id[gift_id]
+        fields = [
+            ("名称", item.get("name") or ""),
+            ("类别", item.get("category") or ""),
+            ("特点", "，".join(item.get("features") or [])),
+            ("材质", "，".join(item.get("materials") or [])),
+        ]
+        hits = {}  # taboo -> [field labels]
+        for raw_taboo in taboo_list:
+            taboo = str(raw_taboo).strip()
+            if not taboo:
+                continue
+            labels = [
+                label for label, text in fields if _taboo_field_hit(text, taboo)
+            ]
+            if labels:
+                hits[taboo] = labels
+
+        if hits:
             status_map[gift_id] = "taboo"
             removed.append(gift_id)
-            taboo_text = "、".join(f"‘{t}’" for t in matched_taboos)
-            interception_reasons[gift_id] = f"因为包含禁忌词{taboo_text}被拦截"
+            parts = [
+                f"{'、'.join(labels)}包含禁忌词‘{taboo}’"
+                for taboo, labels in hits.items()
+            ]
+            interception_reasons[gift_id] = "因为" + "；".join(parts) + "被拦截"
+            continue
+
+        missing_materials = not (item.get("materials") or [])
+        material_taboos = [
+            str(taboo).strip() for taboo in taboo_list
+            if str(taboo).strip() and _is_material_taboo(str(taboo))
+        ]
+        if missing_materials and material_taboos:
+            status_map[gift_id] = "taboo_unknown"
+            removed.append(gift_id)
+            taboo_unknown_ids.append(gift_id)
+            taboo_text = "、".join(f"‘{t}’" for t in material_taboos)
+            interception_reasons[gift_id] = (
+                f"资料未提供材质/成分，无法确认是否含禁忌词{taboo_text}，请人工确认"
+            )
 
     # ========================================================================
     # B. 预算拦截（价格为 None 的礼物跳过预算拦截，标记待确认）
@@ -262,7 +323,7 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     # ========================================================================
     active_ids = [gid for gid in gift_ids if gid not in removed]
     if not active_ids:
-        raise ValueError("所有礼物都被预算或禁忌拦截，无法生成推荐。请调整预算或清单。")
+        raise ValueError("所有礼物都被预算、禁忌拦截或需人工确认，无法生成推荐。请调整预算、禁忌或补充资料。")
 
     ranked_ids = [
         gid for gid in active_ids
@@ -404,6 +465,7 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         "price_unknown": "⚠️ 价格待确认",
         "budget_exceed": "⚠️ 预算超支",
         "taboo": "⛔ 避雷",
+        "taboo_unknown": "❓ 禁忌待确认",
         "invalid_scoring": "⚠️ 评分无效",
         "info_insufficient": "⚠️ 信息不足",
         "evidence_unverified": "⚠️ 证据待核对",
@@ -448,6 +510,11 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
             f"> ⚠️ 证据待核对礼物：{', '.join(sorted(r['name'] for r in evidence_unverified))}"
             f"（未参与排名，请人工核对或补评）"
         )
+    if taboo_unknown_ids:
+        lines.append(
+            f"> ❓ 禁忌待确认礼物：{', '.join(gift_names[gid] for gid in taboo_unknown_ids)}"
+            f"（资料缺材质/成分，请人工确认）"
+        )
     if invalid_scoring:
         lines.append(
             f"> ⚠️ 评分无效礼物：{', '.join(sorted(invalid_names))}"
@@ -468,7 +535,9 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
     lines.append("- **评分校验**：每维度只能是 0/40/60/80/100 或 unknown；null、维度缺失、非法值一律不补分。")
     lines.append("- **未知规则**：unknown 表示信息不足，不等于 0 或 60 分；任一维度未知时整件暂不评分，仅展示已知维度分析。")
     lines.append("- **证据校验**：每个维度必须引用画像编号与商品编号并附原文；任一维度失败则整件待核对、不排名。")
-    lines.append("- **证据局限**：编号与原文匹配只证明引用存在，不证明推荐逻辑正确；请人工核对理由是否合理。")
+    lines.append("- **证据局限**：编号与原文匹配只证明引用存在，不证明推荐逻辑正确（也无法识别“不喜欢…”这类否定改写）；请人工核对理由是否合理。")
+    lines.append("- **禁忌匹配**：检查名称、类别、特点、材质，支持“无/不含/没有+禁忌词”的否定写法；资料缺材质且禁忌涉及成分/材质时标记待确认、不排名。")
+    lines.append("- **禁忌局限**：关键词匹配无法完全理解语义（如“香水柠檬茶”可能误判），请人工复核。")
     lines.append("")
     lines.append("---")
     lines.append("")
@@ -731,6 +800,7 @@ def process_ranking(extracted_data, raw_llm_data) -> dict:
         "top3": top3,
         "price_unknown_recommendations": price_unknown_recommendations,
         "removed": removed,
+        "taboo_unknown_ids": taboo_unknown_ids,
         "interception_reasons": interception_reasons,
         "status_map": status_map,
         "active_gifts": [gift_names[gid] for gid in ranked_ids + unknown_price_ids],

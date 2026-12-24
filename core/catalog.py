@@ -55,12 +55,17 @@ def load_catalog(path=None):
             if not isinstance(value, list) or any(not isinstance(x, str) for x in value):
                 raise ValueError(f"礼物资料库 {gift_id} 的 {field} 应为字符串数组。")
 
+        materials = item.get("materials") or []
+        if not isinstance(materials, list) or any(not isinstance(x, str) for x in materials):
+            raise ValueError(f"礼物资料库 {gift_id} 的 materials 应为字符串数组。")
+
         catalog.append({
             "id": gift_id,
             "name": name.strip(),
             "price": price,
             "category": str(item["category"]).strip(),
             "features": [x.strip() for x in item["features"] if x.strip()],
+            "materials": [x.strip() for x in materials if x.strip()],
             "scenes": [x.strip() for x in item["scenes"] if x.strip()],
             "source": str(item["source"]).strip(),
         })

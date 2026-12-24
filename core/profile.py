@@ -104,6 +104,46 @@ def normalize_profile(raw_profile):
     return profile, notes
 
 
+_CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+              "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CN_UNITS = {"十": 10, "百": 100, "千": 1000}
+
+
+def _parse_chinese_number(text):
+    """解析常见中文数字（支持十/百/千/万），无法识别返回 None。"""
+    if not text:
+        return None
+    total = 0
+    section = 0
+    number = 0
+    seen = False
+    for char in text:
+        if char in _CN_DIGITS:
+            number = _CN_DIGITS[char]
+            seen = True
+        elif char in _CN_UNITS:
+            if number == 0:
+                number = 1
+            section += number * _CN_UNITS[char]
+            number = 0
+            seen = True
+        elif char == "万":
+            section += number
+            total += section * 10000
+            section = 0
+            number = 0
+            seen = True
+        elif char == "亿":
+            total = (total + section + number) * 100000000
+            section = 0
+            number = 0
+            seen = True
+        else:
+            return None
+    value = total + section + number
+    return value if seen and value > 0 else None
+
+
 def _normalize_budget_max(raw_value, notes):
     if raw_value is None:
         notes.append("送礼条件【预算上限】模型未返回，请人工填写。")
@@ -120,13 +160,25 @@ def _normalize_budget_max(raw_value, notes):
         return value
 
     if isinstance(raw_value, str):
-        match = re.search(r"\d+", raw_value)
-        if not match:
+        text = raw_value.strip()
+        match = re.search(r"\d+(?:\.\d+)?", text)
+        if match:
+            number = float(match.group())
+            value = int(number)  # 向下取整，避免把 99.5 抬成 100
+            note = f"送礼条件【预算上限】返回字符串 {raw_value!r}，已解析为 {value} 元"
+            if number != value:
+                note += f"（原值 {number}，小数部分向下取整）"
+            notes.append(note + "。")
+            return value if value > 0 else None
+
+        chinese_match = re.search(r"[零一二两三四五六七八九十百千万亿]+", text)
+        value = _parse_chinese_number(chinese_match.group()) if chinese_match else None
+        if value is None:
             raise ValueError(
-                f"送礼条件【预算上限】格式非法：无法从 {raw_value!r} 解析数字。"
+                f"送礼条件【预算上限】格式非法：无法从 {raw_value!r} 解析数字，"
+                "请在校对页使用数字输入。"
             )
-        value = int(match.group())
-        notes.append(f"送礼条件【预算上限】返回字符串 {raw_value!r}，已解析为 {value}。")
+        notes.append(f"送礼条件【预算上限】返回中文数字 {raw_value!r}，已解析为 {value} 元。")
         return value if value > 0 else None
 
     raise ValueError(
