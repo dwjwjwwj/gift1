@@ -10,29 +10,58 @@ st.set_page_config(page_title="礼物挑选助手", layout="wide")
 st.markdown(
     """
     <style>
-    .stApp { background: #f5f7fa; }
-    .block-container { max-width: 1150px; padding-top: 1.4rem; padding-bottom: 2.5rem; }
+    .stApp { background: #f4f6f8; }
+    .block-container { max-width: 1100px; padding-top: 1.6rem; padding-bottom: 2.5rem; }
     h1 { font-size: 26px !important; color: #1f2937; }
     h2 { font-size: 20px !important; color: #1f2937; }
     h3 { font-size: 16px !important; color: #1f2937; font-weight: 600; }
     [data-testid="stCaptionContainer"] p { color: #6b7280; font-size: 12px; }
     .stButton > button[kind="primary"] {
-        background: #3a6b7e; border: 1px solid #3a6b7e; color: #ffffff; font-weight: 600;
+        background: #2f5d6b; border: 1px solid #2f5d6b; color: #ffffff;
+        font-weight: 600; border-radius: 8px; min-height: 42px;
     }
     .stButton > button[kind="primary"]:hover {
-        background: #2f5a6b; border-color: #2f5a6b; color: #ffffff;
+        background: #264c58; border-color: #264c58; color: #ffffff;
     }
     .stButton > button[kind="secondary"] {
-        background: #ffffff; border: 1px solid #c7d3d9; color: #3a6b7e; font-weight: 500;
-    }
-    .st-key-appbar {
-        background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px;
-        padding: 14px 18px; margin-bottom: 10px;
+        background: #ffffff; border: 1px solid #2f5d6b; color: #2f5d6b;
+        font-weight: 500; border-radius: 8px;
     }
     .st-key-card_gift, .st-key-card_profile, .st-key-card_condition {
-        background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px;
-        padding: 18px; margin-bottom: 12px;
+        background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px;
+        padding: 20px 22px; margin-bottom: 14px;
     }
+    .pill {
+        display: inline-block; background: #eef2f4; color: #2f5d6b;
+        border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600;
+    }
+    section[data-testid="stSidebar"] {
+        background: #2f5d6b; width: 220px !important; min-width: 220px !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {
+        display: flex; flex-direction: column; min-height: calc(100vh - 4rem);
+        padding-top: 1.2rem;
+    }
+    .st-key-sidebar_nav .stButton > button {
+        justify-content: flex-start; text-align: left; border-radius: 8px;
+        padding-left: 12px; min-height: 38px;
+    }
+    .st-key-sidebar_nav .stButton > button[kind="primary"] {
+        background: #ffffff; border-color: #ffffff; color: #2f5d6b; font-weight: 700;
+    }
+    .st-key-sidebar_nav .stButton > button[kind="secondary"] {
+        background: transparent; border-color: transparent;
+        color: rgba(255, 255, 255, 0.72); font-weight: 500;
+    }
+    .st-key-sidebar_nav .stButton > button[kind="secondary"]:hover {
+        background: rgba(255, 255, 255, 0.08); color: #ffffff;
+    }
+    .st-key-sidebar_status {
+        margin-top: auto; border-top: 1px solid rgba(255, 255, 255, 0.18);
+        padding-top: 10px; color: rgba(255, 255, 255, 0.78); font-size: 12px;
+        line-height: 1.8;
+    }
+    [data-testid="stSidebarCollapseButton"] button { color: #ffffff; }
     [data-testid="stMetricValue"] { font-size: 1.6rem; color: #1f2937; }
     </style>
     """,
@@ -447,34 +476,10 @@ PROFILE_MAIN_FIELDS = [
     field for field in profile_core.PROFILE_FIELDS if field not in ("dislikes", "unknown")
 ]
 
-with st.container(key="appbar"):
-    title_col, nav1, nav2, nav3 = st.columns([3, 1, 1, 1])
-    with title_col:
-        st.markdown(
-            '<div style="font-size:26px;font-weight:700;color:#1f2937;">礼物挑选助手</div>'
-            '<div style="font-size:12px;color:#6b7280;">结构化画像 · 资料库价格 · 依据可核对</div>',
-            unsafe_allow_html=True,
-        )
-    for column, page_label in zip((nav1, nav2, nav3), PAGES):
-        column.button(
-            page_label,
-            key=f"nav_{page_label}",
-            type="primary" if st.session_state.active_page == page_label else "secondary",
-            on_click=go_to,
-            args=(page_label,),
-            use_container_width=True,
-        )
-
 _budget_value = int(st.session_state.get("gc_budget_max", 0) or 0)
 _budget_text = f"预算 {_budget_value}" if _budget_value else "预算未设"
 _selected_ids = st.session_state.get("gift_ids_input", []) or []
-_selected_names = [
-    CATALOG_BY_ID[gift_id]["name"] for gift_id in _selected_ids if gift_id in CATALOG_BY_ID
-]
-_selected_text = (
-    f"已选 {len(_selected_names)} 件（{'、'.join(_selected_names)}）"
-    if _selected_names else "未选礼物"
-)
+_selected_count = sum(1 for gift_id in _selected_ids if gift_id in CATALOG_BY_ID)
 _filled_count = sum(
     1 for field in profile_core.PROFILE_FIELDS if not is_profile_field_empty(field)
 )
@@ -485,11 +490,33 @@ elif st.session_state.conditions_modified:
 elif st.session_state.parse_succeeded:
     _status_text = "待评估"
 else:
-    _status_text = "未解析"
-st.caption(
-    f"{_budget_text} ｜ {_selected_text} ｜ 目标 {st.session_state.get('gc_priority', '实用优先')}"
-    f" ｜ 画像完整度 {_filled_count}/7 ｜ 状态：{_status_text}"
-)
+    _status_text = "尚未解析"
+
+with st.sidebar:
+    st.markdown(
+        '<div style="color:#ffffff;font-size:22px;font-weight:700;'
+        'margin-bottom:18px;">礼物挑选助手</div>',
+        unsafe_allow_html=True,
+    )
+    with st.container(key="sidebar_nav"):
+        for page_label in PAGES:
+            st.button(
+                page_label,
+                key=f"nav_{page_label}",
+                type="primary" if st.session_state.active_page == page_label else "secondary",
+                on_click=go_to,
+                args=(page_label,),
+                use_container_width=True,
+            )
+    with st.container(key="sidebar_status"):
+        if not st.session_state.parse_succeeded:
+            st.markdown("尚未解析")
+        else:
+            st.markdown(
+                f"{_budget_text} · 已选 {_selected_count} 件<br>"
+                f"目标 {st.session_state.get('gc_priority', '实用优先')} · 状态 {_status_text}",
+                unsafe_allow_html=True,
+            )
 
 if CATALOG_ERROR:
     st.error(CATALOG_ERROR)
@@ -519,7 +546,6 @@ if _hide_css:
 
 with st.container(key="page_input"):
         st.header("输入需求")
-        st.caption("写清对象、关系、场合、预算、候选礼物或禁忌，信息越具体，画像越完整。")
         st.text_area(
             "送礼需求",
             key="raw_input",
@@ -578,10 +604,6 @@ with st.container(key="page_review"):
             st.info("请先在“输入需求”页解析需求。")
             st.button("返回输入需求", type="secondary", on_click=go_to, args=("输入需求",))
         else:
-            parsed_context = (st.session_state.extracted_data or {}).get("gift_context") or {}
-            _, priority_note = rubric.resolve_profile(parsed_context.get("priority", ""))
-            if priority_note:
-                st.caption(priority_note.replace("未填写送礼目标", "送礼目标未填写"))
             if st.session_state.parse_notes:
                 with st.expander(f"模型字段异常说明（{len(st.session_state.parse_notes)} 条）"):
                     for note in st.session_state.parse_notes:
@@ -659,16 +681,15 @@ with st.container(key="page_review"):
                         )
 
             with st.container(key="card_profile"):
-                st.markdown("### 人物画像")
+                title_col, pill_col = st.columns([4, 1])
+                title_col.markdown("### 人物画像")
+                pill_col.markdown(
+                    f'<div style="text-align:right;"><span class="pill">画像 {_filled_count}/7</span></div>',
+                    unsafe_allow_html=True,
+                )
                 if focus_is_profile:
                     st.caption(f"建议补充：{profile_field_label(focus_field)}")
                 missing_labels = missing_profile_labels()
-                missing_text = "、".join(missing_labels[:2])
-                if len(missing_labels) > 2:
-                    missing_text += " 等"
-                st.caption(
-                    f"画像完整度 {_filled_count}/7｜缺少：{missing_text or '无'}"
-                )
                 with st.expander("缺少字段影响哪些维度"):
                     for dimension, labels in DIMENSION_FIELD_MAP.items():
                         empty_labels = [
