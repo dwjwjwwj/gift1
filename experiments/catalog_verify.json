@@ -1,0 +1,130 @@
+{
+  "total": 30,
+  "checks": [
+    {
+      "name": "1.1 数量 30 件",
+      "passed": true,
+      "detail": "实际 30"
+    },
+    {
+      "name": "1.2 ID 唯一且 G001-G030 连续",
+      "passed": true,
+      "detail": "G001..G030"
+    },
+    {
+      "name": "1.3 字段齐全/价格合法/materials 合法（G011 允许空）",
+      "passed": true,
+      "detail": "字段=True 价格=True materials=True 名称唯一=True"
+    },
+    {
+      "name": "1.4 缺价商品不超过 2 件",
+      "passed": true,
+      "detail": "null=['G022', 'G027']"
+    },
+    {
+      "name": "2. G001-G005 名称/价格/类别未变",
+      "passed": true,
+      "detail": "{\"G001\": [\"机械键盘 A\", 249], \"G002\": [\"电脑双肩包 B\", 159], \"G003\": [\"绘画工具套装 C\", 89], \"G004\": [\"动漫摆件 D\", 129], \"G005\": [\"银色手链 E\", 199]}"
+    },
+    {
+      "name": "3.1 “机械键盘”歧义 G001+G030",
+      "passed": true,
+      "detail": "matched=[] ambiguous={'机械键盘': ['机械键盘 A', '机械键盘 B']}"
+    },
+    {
+      "name": "3.2 “香薰”歧义 G016+G023",
+      "passed": true,
+      "detail": "matched=[] ambiguous={'香薰': ['香薰蜡烛', '香薰礼盒']}"
+    },
+    {
+      "name": "3.3 “电脑双肩包”唯一 G002",
+      "passed": true,
+      "detail": "matched=['G002']"
+    },
+    {
+      "name": "3.4 “绘画工具”唯一 G003",
+      "passed": true,
+      "detail": "matched=['G003']"
+    },
+    {
+      "name": "3.5 未命中进 unmatched",
+      "passed": true,
+      "detail": "unmatched=['太空火箭模型']"
+    },
+    {
+      "name": "3.6 同名不同 ID 匹配返回两个 ID",
+      "passed": true,
+      "detail": "matched=['T01', 'T02']"
+    },
+    {
+      "name": "4. 预算150：249/159/199 排除，89/129/150 保留",
+      "passed": true,
+      "detail": "超支=['G001', 'G002', 'G005']；排名=['G003', 'G004', 'G900']"
+    },
+    {
+      "name": "5.1 禁忌“香水”命中 G026；G024 否定不拦；G016/G023 不含“香水”二字",
+      "passed": true,
+      "detail": "removed=['G026']；{'G026': '因为名称、特点包含禁忌词‘香水’被拦截（按关键词命中，请人工复核语义/成分）'}"
+    },
+    {
+      "name": "5.2 禁忌“香精”命中 G016/G023",
+      "passed": true,
+      "detail": "removed=['G016', 'G023']"
+    },
+    {
+      "name": "5.3 禁忌“饰品”按类别命中 G005",
+      "passed": true,
+      "detail": "因为类别包含禁忌词‘饰品’被拦截（按关键词命中，请人工复核语义/成分）"
+    },
+    {
+      "name": "5.4 禁忌“海鲜”命中 G009 材质",
+      "passed": true,
+      "detail": "因为材质包含禁忌词‘海鲜’被拦截（按关键词命中，请人工复核语义/成分）"
+    },
+    {
+      "name": "5.5 坚果命中 G012；G011 缺 materials 进待确认",
+      "passed": true,
+      "detail": "removed=['G012', 'G011'] unknown=['G011']"
+    },
+    {
+      "name": "6. G022/G027 缺价进待确认、不参与排名",
+      "passed": true,
+      "detail": "price_unknown=['G022', 'G027']"
+    },
+    {
+      "name": "7.1 ID 主键关联、固定四维、证据通过",
+      "passed": true,
+      "detail": "排名=['G001', 'G015', 'G021']；权重={'兴趣匹配': 20.0, '当前需求匹配': 40.0, '日常实用性': 30.0, '送礼场合匹配': 10.0}"
+    },
+    {
+      "name": "7.2 T05 权重合计 100",
+      "passed": true,
+      "detail": "{'兴趣匹配': 20.0, '当前需求匹配': 40.0, '日常实用性': 30.0, '送礼场合匹配': 10.0}"
+    },
+    {
+      "name": "7.3 T03 非法分判评分无效、不补分",
+      "passed": true,
+      "detail": "[['维度【兴趣匹配】分值 70 非法，仅允许 0/40/60/80/100 或 unknown']]"
+    },
+    {
+      "name": "7.4 T04 unknown 判信息不足、不转分",
+      "passed": true,
+      "detail": "[['当前需求匹配']]"
+    },
+    {
+      "name": "7.5 T06 证据编号不存在判待核对",
+      "passed": true,
+      "detail": "[{'兴趣匹配': {'status': '画像编号不存在', 'score': 80, 'profile_evidence': 'P99: 打游戏', 'gift_evidence': 'G001-F01: 有线', 'reason': '离线模拟证据'}, '当前需求匹配': {'status': '通过', 'score': 80, 'profile_evidence': 'P02: 希望升级键盘', 'gift_evidence': 'G001-F01: 有线', 'reason': '离线模拟证据'}, '日常实用性': {'status': '通过', 'score': 80, 'profile_evidence': 'P01: 打游戏', 'gift_evidence': 'G001-F01: 有线', 'reason': '离线模拟证据'}, '送礼场合匹配': {'status': '通过', 'score': 80, 'profile_evidence': 'P03: 同学', 'gift_evidence': 'G001-F01: 有线', 'reason': '离线模拟证据'}}]"
+    },
+    {
+      "name": "7.6 同名不同 ID 引擎结果各自独立",
+      "passed": true,
+      "detail": "排名=[('T01', 80.0), ('T02', 80.0)]"
+    },
+    {
+      "name": "8. 页面 30 项选项含 ID/名称/价格、默认不全选、已选摘要与资料表正常",
+      "passed": true,
+      "detail": "选项数=30 默认选中=['G001', 'G002'] 样例=G001 机械键盘 A 249 元；字段片段全部命中=True；已选摘要=True；资料展开器=True；资料表IDs=['G001', 'G002']；30项列表视觉长度未做浏览器检查"
+    }
+  ]
+}

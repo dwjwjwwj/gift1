@@ -13,6 +13,12 @@ def load_items():
     return catalog.load_catalog(data_path)
 
 
+def load_base_items():
+    """实验 A/B/C 固定使用扩库前的 G001–G005，保证历史记录可复现。"""
+    base_ids = {f"G{i:03d}" for i in range(1, 6)}
+    return [item for item in load_items() if item["id"] in base_ids]
+
+
 def make_extracted(profile, context, items):
     names = [item["name"] for item in items]
     budget_max = context.get("budget_max")

@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import evaluator  # noqa: E402
 import experiment_common as common  # noqa: E402
 
-ITEMS = common.load_items()
+ITEMS = common.load_base_items()
 ALL_IDS = [item["id"] for item in ITEMS]
 
 A_SPECS = {

@@ -20,7 +20,7 @@ from experiment_ab import A_SPECS  # noqa: E402
 def main():
     profile = A_SPECS["A1"]["profile"]
     context = common.base_context()
-    items = common.load_items()
+    items = common.load_base_items()
     extracted = common.make_extracted(profile, context, items)
 
     runs = []

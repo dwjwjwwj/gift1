@@ -48,5 +48,255 @@
     "materials": ["925 银"],
     "scenes": ["日常佩戴"],
     "source": "模拟教学数据"
+  },
+  {
+    "id": "G006",
+    "name": "星空投影小夜灯",
+    "price": 39,
+    "category": "家居",
+    "features": ["柔和暖光", "星空投影"],
+    "materials": ["ABS 塑料", "LED 灯珠"],
+    "scenes": ["卧室", "睡前阅读"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G007",
+    "name": "皮面笔记本",
+    "price": 29,
+    "category": "文具",
+    "features": ["护眼道林纸", "绑带设计"],
+    "materials": ["PU 皮面", "木浆纸"],
+    "scenes": ["课堂笔记", "手账记录"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G008",
+    "name": "陶瓷马克杯",
+    "price": 35,
+    "category": "家居",
+    "features": ["大容量杯身", "可微波加热"],
+    "materials": ["高温陶瓷"],
+    "scenes": ["办公室", "居家饮水"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G009",
+    "name": "炭烤鱿鱼丝礼盒",
+    "price": 49,
+    "category": "食品",
+    "features": ["炭烤风味", "独立小包装"],
+    "materials": ["鱿鱼", "海鲜调味料"],
+    "scenes": ["追剧零食", "分享"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G010",
+    "name": "亚克力钥匙扣",
+    "price": 19,
+    "category": "生活小物",
+    "features": ["卡通图案", "轻便耐磨"],
+    "materials": ["亚克力", "锌合金钥匙圈"],
+    "scenes": ["日常随身", "书包挂饰"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G011",
+    "name": "手工曲奇饼干",
+    "price": 45,
+    "category": "食品",
+    "features": ["黄油奶香", "酥松口感", "独立包装"],
+    "materials": [],
+    "scenes": ["下午茶", "节日分享"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G012",
+    "name": "每日坚果礼盒",
+    "price": 49,
+    "category": "食品",
+    "features": ["混合坚果", "独立小包"],
+    "materials": ["巴旦木", "腰果", "核桃仁"],
+    "scenes": ["补充能量", "节日送礼"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G013",
+    "name": "316不锈钢保温杯",
+    "price": 79,
+    "category": "家居",
+    "features": ["12 小时保温", "防漏杯盖"],
+    "materials": ["316 不锈钢", "食品级硅胶"],
+    "scenes": ["通勤", "图书馆"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G014",
+    "name": "真无线蓝牙耳机",
+    "price": 129,
+    "category": "数码",
+    "features": ["低延迟游戏模式", "主动降噪"],
+    "materials": ["ABS 塑料", "硅胶耳塞"],
+    "scenes": ["游戏", "通勤"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G015",
+    "name": "护眼台灯",
+    "price": 119,
+    "category": "数码",
+    "features": ["无频闪光源", "三档色温"],
+    "materials": ["铝合金灯杆", "LED 灯珠"],
+    "scenes": ["图书馆自习", "夜间阅读"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G016",
+    "name": "香薰蜡烛",
+    "price": 69,
+    "category": "家居",
+    "features": ["大豆蜡基底", "雪松木质调"],
+    "materials": ["大豆蜡", "香精"],
+    "scenes": ["卧室放松", "阅读氛围"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G017",
+    "name": "精装文学小说",
+    "price": 59,
+    "category": "图书",
+    "features": ["精装锁线装订", "附赠书签"],
+    "materials": ["轻型纸", "硬壳封面"],
+    "scenes": ["阅读", "收藏"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G018",
+    "name": "聚会桌游套装",
+    "price": 99,
+    "category": "桌游",
+    "features": ["3-8 人同玩", "含规则卡"],
+    "materials": ["铜版纸卡牌", "木质棋子"],
+    "scenes": ["同学聚会", "社团活动"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G019",
+    "name": "记忆棉抱枕",
+    "price": 79,
+    "category": "家居",
+    "features": ["慢回弹支撑", "可拆洗外套"],
+    "materials": ["记忆棉", "聚酯纤维外套"],
+    "scenes": ["午休", "宿舍靠垫"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G020",
+    "name": "快充充电宝",
+    "price": 109,
+    "category": "数码",
+    "features": ["20000mAh 大容量", "双向快充"],
+    "materials": ["ABS 塑料", "锂电池芯"],
+    "scenes": ["上课", "旅行"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G021",
+    "name": "隔音耳塞套装",
+    "price": 59,
+    "category": "生活小物",
+    "features": ["降噪隔音", "多尺寸耳塞"],
+    "materials": ["硅胶", "记忆海绵"],
+    "scenes": ["图书馆自习", "宿舍休息"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G022",
+    "name": "限定联名摆件",
+    "price": null,
+    "category": "摆件",
+    "features": ["联名编号款", "限量发售"],
+    "materials": ["PVC 塑料"],
+    "scenes": ["收藏", "桌面装饰"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G023",
+    "name": "香薰礼盒",
+    "price": 109,
+    "category": "家居",
+    "features": ["香薰蜡烛与藤条套装", "木质礼盒"],
+    "materials": ["大豆蜡", "香精", "藤条"],
+    "scenes": ["节日送礼", "新居布置"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G024",
+    "name": "无香保湿护手霜",
+    "price": 45,
+    "category": "个护",
+    "features": ["无香水配方", "滋润不油腻"],
+    "materials": ["甘油", "乳木果油"],
+    "scenes": ["日常护手", "秋冬护理"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G025",
+    "name": "便携铝合金电脑支架",
+    "price": 99,
+    "category": "数码",
+    "features": ["六档高度调节", "折叠便携"],
+    "materials": ["铝合金", "硅胶防滑垫"],
+    "scenes": ["图书馆", "宿舍桌面"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G026",
+    "name": "淡香水礼盒",
+    "price": 269,
+    "category": "个护",
+    "features": ["木质花香调", "含香水与酒精"],
+    "materials": ["乙醇", "香精"],
+    "scenes": ["约会", "节日送礼"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G027",
+    "name": "手冲咖啡套装",
+    "price": null,
+    "category": "家居",
+    "features": ["分享壶与滤杯", "木质磨豆机"],
+    "materials": ["高硼硅玻璃", "不锈钢", "木材"],
+    "scenes": ["居家冲煮", "送礼"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G028",
+    "name": "眼部按摩仪",
+    "price": 299,
+    "category": "个护",
+    "features": ["热敷气压按摩", "静音模式"],
+    "materials": ["ABS 塑料", "蛋白皮"],
+    "scenes": ["用眼过度放松", "午休"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G029",
+    "name": "降噪头戴耳机",
+    "price": 249,
+    "category": "数码",
+    "features": ["主动降噪", "40 小时续航"],
+    "materials": ["ABS 塑料", "蛋白皮耳罩"],
+    "scenes": ["游戏", "图书馆自习"],
+    "source": "模拟教学数据"
+  },
+  {
+    "id": "G030",
+    "name": "机械键盘 B",
+    "price": 299,
+    "category": "数码",
+    "features": ["三模连接", "热插拔轴体"],
+    "materials": ["铝合金外壳", "PBT 键帽"],
+    "scenes": ["游戏", "编程办公"],
+    "source": "模拟教学数据"
   }
 ]
